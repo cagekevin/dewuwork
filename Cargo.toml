@@ -1,0 +1,3 @@
+[workspace]
+members = ["services/server", "apps/desktop/src-tauri"]
+resolver = "2"

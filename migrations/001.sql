@@ -1,0 +1,17 @@
+CREATE TABLE IF NOT EXISTS assets (
+ id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, library TEXT NOT NULL,
+ barcode TEXT NOT NULL, name TEXT NOT NULL, present INTEGER NOT NULL DEFAULT 1, fingerprint TEXT NOT NULL, object_name TEXT NOT NULL, stamp TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS products (
+ code TEXT PRIMARY KEY, barcode TEXT NOT NULL, details TEXT NOT NULL,
+ version INTEGER NOT NULL, template TEXT NOT NULL, updated INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE TABLE IF NOT EXISTS versions (
+ code TEXT NOT NULL, version INTEGER NOT NULL, template TEXT NOT NULL,
+ created INTEGER NOT NULL DEFAULT (unixepoch()), PRIMARY KEY(code,version)
+);
+CREATE TABLE IF NOT EXISTS exports (
+ id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, code TEXT NOT NULL,
+ version INTEGER NOT NULL, filename TEXT NOT NULL, format TEXT NOT NULL, size INTEGER NOT NULL,
+ created INTEGER NOT NULL DEFAULT (unixepoch())
+);

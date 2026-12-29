@@ -1,0 +1,17 @@
+node_modules/
+target/
+apps/desktop/dist/
+apps/desktop/src-tauri/gen/
+data/
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+.env
+packing/.staging-*/
+# Installers and service bundles are generated locally
+packing/**/*.dmg
+packing/**/*.zip
+packing/**/*.exe
+packing/**/*.msi
+packing/**/*.app/
