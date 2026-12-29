@@ -2,8 +2,14 @@
 
 ## 当前产物
 
-- `macOS/` 包含 Apple Silicon DMG 和独立主机服务 ZIP。
+- `macOS/` 包含一键安装脚本。Apple Silicon DMG 和主机服务 ZIP 在本地构建后生成，已加入 Git 忽略规则。
 - `Windows/` 等待 Windows 原生构建。当前 macOS 环境没有 Windows 构建工具链，目录内没有可用的 Windows 安装程序。
+
+## 一键安装
+
+将对应系统的安装包放到脚本旁。macOS 双击 `一键安装.command`，Windows 双击 `一键安装.cmd`。缺包时脚本可在源码目录内调用现有构建工具生成安装包。详细步骤见 [用户使用说明](../docs/用户使用说明.md)。
+
+安装包和主机服务 ZIP 不提交 Git。Windows 工作流产物可从 Actions 下载，macOS 可本地构建。
 
 ## 生成 Windows 包
 
