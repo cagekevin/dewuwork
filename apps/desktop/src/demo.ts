@@ -16,7 +16,18 @@ export let demoMode=false
 export function setDemo(value:boolean){demoMode=value}
 export async function demoApi(path:string,options?:RequestInit):Promise<unknown>{
   const url=new URL(path,'http://demo'),db=read()
-  if(url.pathname==='/assets')return demoAssets
+  if(url.pathname==='/assets')return [...demoAssets,...JSON.parse(localStorage.getItem('dewu.demo.assets')||'[]') as Asset[]]
+  if(url.pathname==='/assets/import'&&options?.method==='POST'){
+    const p=JSON.parse(String(options.body)) as {library:string;barcode:string;name:string;data:string;mime?:string}
+    const imported=JSON.parse(localStorage.getItem('dewu.demo.assets')||'[]') as Asset[]
+    if([...demoAssets,...imported].some(a=>a.library===p.library&&a.barcode===p.barcode&&a.name===p.name))throw new Error('同名素材已存在')
+    const bytes=Uint8Array.from(atob(p.data),c=>c.charCodeAt(0))
+    const blob=new Blob([bytes],{type:p.mime||"image/png"})
+    const url=await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result));r.onerror=reject;r.readAsDataURL(blob)})
+    const asset:Asset={id:crypto.randomUUID(),library:p.library,barcode:p.barcode,name:p.name,url,archived:false}
+    try{localStorage.setItem('dewu.demo.assets',JSON.stringify([...imported,asset]))}catch{throw new Error('示例存储空间不足，请连接主机导入')}
+    return asset
+  }
   if(url.pathname==='/assets/scan')return {count:demoAssets.length}
   if(url.pathname==='/products'){
     const code=url.searchParams.get('code')
