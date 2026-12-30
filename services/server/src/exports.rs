@@ -1,3 +1,4 @@
+use crate::fields::normalize_project_code;
 use crate::render;
 use crate::state::{bad, id, missing, Api, App, Search};
 use axum::{
@@ -39,13 +40,17 @@ fn reuse_request(row: ExistingExport, e: &Export) -> Api<Json<Value>> {
     Ok(Json(json!({"id":id,"url":format!("/api/exports/{id}")})))
 }
 
-pub(crate) async fn export(State(a): State<App>, Json(e): Json<Export>) -> Api<Json<Value>> {
+pub(crate) async fn export(State(a): State<App>, Json(mut e): Json<Export>) -> Api<Json<Value>> {
     if Uuid::parse_str(&e.request_id).is_err()
-        || !((e.format == "jpg" && e.size == 800)
+        || !((e.format == "jpg" && (100..=2000).contains(&e.size))
             || (e.format == "png" && (100..=600).contains(&e.size)))
     {
         return Err(bad("输出规格无效"));
     }
+    if e.version <= 0 {
+        return Err(bad("模板版本无效"));
+    }
+    e.code = normalize_project_code(&e.code)?;
     if let Some(row) = find_request(&a, &e.request_id).await? {
         return reuse_request(row, &e);
     }
@@ -59,7 +64,12 @@ pub(crate) async fn export(State(a): State<App>, Json(e): Json<Export>) -> Api<J
     let raw = raw.ok_or_else(missing)?;
     let t: render::Template = serde_json::from_str(&raw).map_err(|_| bad("模板无效"))?;
     render::validate(&t).map_err(|_| bad("模板无效"))?;
-    if t.format != e.format || (e.format == "png" && t.size != e.size) {
+    let expected_size = if e.format == "png" {
+        t.size
+    } else {
+        t.jpg_size.unwrap_or(800)
+    };
+    if t.format != e.format || expected_size != e.size {
         return Err(bad("输出设置与模板不一致"));
     }
     let mut paths = std::collections::HashMap::new();
@@ -152,10 +162,22 @@ pub(crate) async fn font() -> Response {
     )
         .into_response()
 }
+fn export_record_value(
+    id: String,
+    code: String,
+    barcode: String,
+    details: String,
+    version: i64,
+    format: String,
+    size: i64,
+) -> Value {
+    json!({"url":format!("/api/exports/{id}"),"id":id,"code":code,"barcode":barcode,"details":details,"version":version,"format":format,"size":size})
+}
+
 pub(crate) async fn exports(State(a): State<App>, Query(q): Query<Search>) -> Api<Json<Value>> {
     let term = format!("%{}%", q.q.unwrap_or_default());
     let rows:Vec<(String,String,String,String,i64,String,i64)>=sqlx::query_as("SELECT e.id,e.code,p.barcode,p.details,e.version,e.format,e.size FROM exports e JOIN products p ON p.code=e.code WHERE e.code LIKE ? OR p.barcode LIKE ? OR p.details LIKE ? ORDER BY e.created DESC").bind(&term).bind(&term).bind(&term).fetch_all(&a.db).await.map_err(anyhow::Error::from)?;
-    Ok(Json(json!(rows.into_iter().map(|(id,code,barcode,details,version,format,size)|json!({"url":format!("/api/exports/{id}"),"id":id,"code":code,"barcode":barcode,"details":details,"version":version,"format":format,"size":size})).collect::<Vec<_>>())))
+    Ok(Json(json!(rows.into_iter().map(|(id,code,barcode,details,version,format,size)|export_record_value(id, code, barcode, details, version, format, size)).collect::<Vec<_>>())))
 }
 pub(crate) async fn download(State(a): State<App>, Path(id): Path<String>) -> Api<Response> {
     let row: Option<(String, String)> =

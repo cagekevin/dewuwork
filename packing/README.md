@@ -3,7 +3,7 @@
 ## 当前产物
 
 - `macOS/` 包含一键安装脚本。Apple Silicon DMG 和主机服务 ZIP 在本地构建后生成，已加入 Git 忽略规则。
-- `Windows/` 等待 Windows 原生构建。当前 macOS 环境没有 Windows 构建工具链，目录内没有可用的 Windows 安装程序。
+- `Windows/` 包含一键安装脚本和一键出包脚本 `一键出包.cmd`。NSIS 安装程序和主机服务 ZIP 在 Windows 构建后生成，已加入 Git 忽略规则。
 
 ## 一键安装
 
@@ -11,9 +11,25 @@
 
 安装包和主机服务 ZIP 不提交 Git。Windows 工作流产物可从 Actions 下载，macOS 可本地构建。
 
-## 生成 Windows 包
+## 一键出 Windows 包
 
-在 Windows x64 构建机安装项目要求的 Node、pnpm、Rust 和 Tauri Windows 构建依赖后，在项目根目录执行：
+在 Windows x64 机器上双击 `packing/Windows/一键出包.cmd`，或在项目根目录执行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\packaging\build-windows.ps1
+```
+
+脚本依次完成：
+
+1. 检查 Node.js（≥ 22.12）、pnpm（与 `package.json` 的 `packageManager` 同大版本，当前 12.x）、Rust（≥ 1.92）、MSVC C++ 生成工具；缺失项通过 winget 自动安装。
+2. `pnpm install --frozen-lockfile`。
+3. 构建桌面端并生成 NSIS 安装包。
+4. 编译 `dewu-server.exe`（release）。
+5. 调用 `package-windows.ps1`，把 `*-setup.exe`、主机服务 ZIP 汇总到 `packing/Windows/`，并校验产物非空。
+
+首次构建需要联网下载依赖、Rust crate 和 Tauri 打包工具（NSIS 等）。自动安装 MSVC 生成工具体积较大、耗时较长。构建日志写入 `packing/.staging-windows/build-windows.log`。只需检查环境、不自动安装工具链时，追加 `-NoToolInstall`。
+
+已配好工具链的机器也可以手动分步执行：
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -22,7 +38,7 @@ cargo build --locked --release -p dewu-server
 ./scripts/packaging/package-windows.ps1
 ```
 
-也可将项目放入 GitHub 仓库后，在 Actions 中手动运行「Windows 安装包」工作流。工作流产物名为 `dewu-windows-x64`，下载并解压后即可获得安装程序和主机服务 ZIP。此工作流尚未在远程 Windows 执行。
+也可将项目放入 GitHub 仓库后，在 Actions 中手动运行「Windows 安装包」工作流（内部调用同一份 `build-windows.ps1 -NoToolInstall`）。工作流产物名为 `dewu-windows-x64`，下载并解压后即可获得安装程序和主机服务 ZIP。
 
 ## 重新打包 macOS
 

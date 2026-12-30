@@ -1,12 +1,16 @@
-import { Archive, ArrowDown, ArrowUp, CircleHelp, Copy, Download, FolderOpen, Grid2X2, List, LoaderCircle, RefreshCw, Save, Search, Settings, Trash2, Type, Undo2, Redo2, X, MousePointer2, Hand, Scan, Minus, Plus, SlidersHorizontal, ChevronDown, PanelLeftClose, PanelRightClose, FileImage, Box, Keyboard, CircleDot } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Archive, ArrowDown, ArrowUp, CircleHelp, Copy, Download, FolderOpen, Grid2X2, List, LoaderCircle, Pencil, RefreshCw, Save, Search, Settings, Trash2, Type, Undo2, Redo2, X, MousePointer2, Hand, Scan, Minus, Plus, SlidersHorizontal, ChevronDown, PanelLeftClose, PanelRightClose, FileImage, Box, Keyboard, CircleDot } from 'lucide-react'
 import { Canvas } from './Canvas'
 import { AssetImport } from './AssetImport'
 import { useImageUrl } from './api'
+import { ASSET_FIELDS, FIELD_GUIDES, HOST_FIELDS, LAYER_FIELDS, LAYER_GEOMETRY_KEYS, PROJECT_FIELDS, REQUIRED_BADGE, TEMPLATE_SPEC, clearDraft, normalizeAssetFields, templateOutputSize, validateAssetFields } from './entities'
+import type { Asset } from './entities'
 import { useStudio } from './useStudio'
 import './App.css'
 
 function Thumb({path}:{path:string}) { const url=useImageUrl(path);return <img src={url || undefined} alt=""/> }
 const modes = [{id:'main',label:'纯主产品'},{id:'gift',label:'主产品 + 赠品'},{id:'text',label:'产品 + 赠品 + 文字'}] as const
+const errText = (e: unknown) => e instanceof Error ? e.message : String(e)
 function App() {
   const {
     template, selected, select, undo, redo, history, future, assets, library, setLibrary,
@@ -18,7 +22,41 @@ function App() {
     setProductQuery, matches, stage, libraries, filtered, current, modify, add,
     addText, mode, edit, remove, reorder, load, findProducts, restoreVersion, doSave,
     exportFile, scan, showExports, thumbPath, exportDemo, connect, setDirty, update, imported,
+    renameAsset, deleteAsset, renameProject, notify,
   }=useStudio()
+  const [assetMenu,setAssetMenu]=useState<{x:number;y:number;asset:Asset}|null>(null)
+  const [renaming,setRenaming]=useState<Asset|null>(null)
+  const [renameForm,setRenameForm]=useState({barcode:'',name:''})
+  const [renameError,setRenameError]=useState(''),[renameBusy,setRenameBusy]=useState(false)
+  const [projectEditing,setProjectEditing]=useState(false),[projectDraft,setProjectDraft]=useState('')
+  const projectInput=useRef<HTMLInputElement>(null),cancelProject=useRef(false)
+  useEffect(()=>{
+    if(!assetMenu)return
+    const close=()=>setAssetMenu(null)
+    window.addEventListener('pointerdown',close);window.addEventListener('scroll',close,true);window.addEventListener('resize',close)
+    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')close()}
+    window.addEventListener('keydown',escape)
+    return()=>{window.removeEventListener('pointerdown',close);window.removeEventListener('scroll',close,true);window.removeEventListener('resize',close);window.removeEventListener('keydown',escape)}
+  },[assetMenu])
+  useEffect(()=>{if(projectEditing){projectInput.current?.focus();projectInput.current?.select()}},[projectEditing])
+  const openRename=(a:Asset)=>{setAssetMenu(null);setRenameForm({barcode:a.barcode,name:a.name});setRenameError('');setRenaming(a)}
+  const submitRename=async()=>{
+    if(!renaming)return
+    const fields=normalizeAssetFields({library:renaming.library,barcode:renameForm.barcode,name:renameForm.name})
+    const issue=validateAssetFields(fields)[0]
+    if(issue){setRenameError(issue.message);return}
+    setRenameBusy(true);setRenameError('')
+    try{await renameAsset(renaming.id,fields.barcode,fields.name);setRenaming(null)}catch(e){setRenameError(errText(e))}finally{setRenameBusy(false)}
+  }
+  const handleDeleteAsset=async(a:Asset)=>{
+    setAssetMenu(null)
+    if(!window.confirm(`删除素材“${a.name}”？已使用该素材的模板仍可正常打开。`))return
+    try{await deleteAsset(a)}catch(e){notify(errText(e))}
+  }
+  const commitProjectRename=async()=>{
+    try{await renameProject(projectDraft);setProjectEditing(false)}
+    catch(e){notify(errText(e));setProjectEditing(false);setProjectDraft(code)}
+  }
   return <div className="app">
     <header className="top">
       <div className="brand"><span className="brandMark"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 10 16 4l11 6-11 6Z" fill="currentColor"/><path d="m5 15 11 6 11-6v5l-11 6-11-6Z" fill="currentColor" opacity=".72"/></svg></span>
@@ -53,7 +91,7 @@ function App() {
             <label className="search"><Search size={15}/><input placeholder="搜索名称或条码" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button title="清除搜索" onClick={()=>setQuery('')}><X size={13}/></button>}</label>
           </div>
           <div className="subhead"><span>全部素材 <b>{filtered.length}</b></span><div className="viewSwitch"><button onClick={()=>setList(false)} className={!list?'active':''} title="网格视图"><Grid2X2 size={14}/></button><button onClick={()=>setList(true)} className={list?'active':''} title="列表视图"><List size={14}/></button></div></div>
-          <div className={'assetGrid '+(list?'asList':'')}>{filtered.map(a=><button className="asset" key={a.id} onClick={()=>void add(a)} title={'添加 '+a.name}>
+          <div className={'assetGrid '+(list?'asList':'')} id={FIELD_GUIDES.mainProduct.domId}>{filtered.map(a=><button className="asset" key={a.id} onClick={()=>void add(a)} onContextMenu={e=>{e.preventDefault();setAssetMenu({x:e.clientX,y:e.clientY,asset:a})}} title={'添加 '+a.name}>
             <div className="thumb"><Thumb path={thumbPath(a)}/><span className="assetPlus"><Plus size={13}/></span></div><div className="assetInfo"><b>{a.name}</b><small>{a.barcode}</small></div></button>)}
             {!filtered.length&&<p className="empty">暂无素材。将图片放入主机的 assets/品牌名/，命名为 条码_素材名称。</p>}</div>
           <div className="libraryFooter"><span>素材库</span><button className="quietIcon" title="重新扫描素材" onClick={()=>void scan()}><RefreshCw size={14}/></button></div>
@@ -63,7 +101,7 @@ function App() {
           {!records.length&&<p className="empty">暂无匹配的成品</p>}</div></>}
       </aside>}
       <main className="stage">
-        <div className="documentBar"><button className="docTab" title="编辑商品信息" onClick={()=>{setRight(true);setInfoOpen(true);setTimeout(()=>document.getElementById('product-info')?.scrollIntoView({block:'nearest'}),30)}}><FileImage size={15}/><span>{code||'未命名画布'}</span>{dirty&&<i className="dirtyDot"/>}</button>
+        <div className="documentBar"><button className="docTab" title="单击编辑商品信息，双击重命名项目" onClick={()=>{setRight(true);setInfoOpen(true);setTimeout(()=>document.getElementById('product-info')?.scrollIntoView({block:'nearest'}),30)}} onDoubleClick={e=>{e.preventDefault();e.stopPropagation();setProjectDraft(code);setProjectEditing(true)}}><FileImage size={15}/>{projectEditing?<input ref={projectInput} className="docNameInput" aria-label="项目名称" value={projectDraft} maxLength={100} onClick={e=>e.stopPropagation()} onDoubleClick={e=>e.stopPropagation()} onChange={e=>setProjectDraft(e.target.value)} onBlur={()=>{if(cancelProject.current){cancelProject.current=false;setProjectDraft(code);setProjectEditing(false);return}void commitProjectRename()}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}else if(e.key==='Escape'){e.preventDefault();cancelProject.current=true;e.currentTarget.blur()}}}/>:<span>{code||'未命名画布'}</span>}{dirty&&<i className="dirtyDot"/>}</button>
           <span className="docKind">画布</span>
         </div>
         <div className="canvasToolbar">
@@ -106,16 +144,16 @@ function App() {
           {current&&<div className="layerActions"><button title="上移" onClick={()=>reorder(1)}><ArrowUp size={14}/></button><button title="下移" onClick={()=>reorder(-1)}><ArrowDown size={14}/></button><button title="删除图层（Delete / Backspace）" onClick={remove}><Trash2 size={14}/></button></div>}
         </section>
         <section><div className="sectionTitle"><h3>变换</h3><SlidersHorizontal size={14}/></div>
-          {current?<><div className="props">{(['x','y','width','height','rotation'] as const).map((k,i)=><label key={k}><span>{['X','Y','W','H','°'][i]}</span><input aria-label={['X','Y','宽度','高度','旋转'][i]} type="number" value={Math.round(current[k])} onChange={e=>edit({[k]:Number(e.target.value)})}/></label>)}</div>
-          {current.role==='text'&&<div className="textProps"><label>文字<input value={current.text||''} onChange={e=>edit({text:e.target.value})}/></label><label>字号<input type="number" value={current.fontSize||40} onChange={e=>edit({fontSize:Math.max(8,Number(e.target.value))})}/></label><label>颜色<input type="color" value={current.color||'#222222'} onChange={e=>edit({color:e.target.value})}/></label></div>}</>:<p className="panelHint">选择图层以调整位置和尺寸</p>}
+          {current?<><div className="props">{LAYER_GEOMETRY_KEYS.map(k=><label key={k}><span>{LAYER_FIELDS[k].label}</span><input aria-label={LAYER_FIELDS[k].aria} type="number" value={Math.round(current[k])} onChange={e=>edit({[k]:Number(e.target.value)})}/></label>)}</div>
+          {current.role==='text'&&<div className="textProps"><label>{LAYER_FIELDS.text.label}<input value={current.text||''} onChange={e=>edit({text:e.target.value})} placeholder={LAYER_FIELDS.text.placeholder}/></label><label>{LAYER_FIELDS.fontSize.label}<input type="number" min={LAYER_FIELDS.fontSize.min} max={LAYER_FIELDS.fontSize.max} value={current.fontSize||LAYER_FIELDS.fontSize.default} onChange={e=>edit({fontSize:Math.max(LAYER_FIELDS.fontSize.min,Number(e.target.value))})}/></label><label>{LAYER_FIELDS.color.label}<input type="color" value={current.color||LAYER_FIELDS.color.default} onChange={e=>edit({color:e.target.value})}/></label></div>}</>:<p className="panelHint">选择图层以调整位置和尺寸</p>}
         </section>
         <section><div className="sectionTitle"><h3>输出设置</h3><span className="formatTag">{template.format.toUpperCase()}</span></div>
           <div className="segment"><button className={template.format==='jpg'?'active':''} onClick={()=>modify({...template,format:'jpg'})}>白底图</button><button className={template.format==='png'?'active':''} onClick={()=>modify({...template,format:'png'})}>透明 PNG</button></div>
-          {template.format==='png'?<label className="sizeField">边长<input type="number" min={100} max={600} value={template.size} onChange={e=>modify({...template,size:Math.max(100,Math.min(600,Number(e.target.value)||100))})}/><span>px</span></label>:<p className="panelHint">800 × 800 px</p>}</section>
+          <SizeField value={templateOutputSize(template)} min={template.format==='jpg'?TEMPLATE_SPEC.jpgSize.min:TEMPLATE_SPEC.size.min} max={template.format==='jpg'?TEMPLATE_SPEC.jpgSize.max:TEMPLATE_SPEC.size.max} onChange={v=>modify(template.format==='jpg'?{...template,jpgSize:v}:{...template,size:v})}/></section>
         <section id="product-info"><details open={infoOpen||!code} onToggle={e=>setInfoOpen(e.currentTarget.open)}><summary><h3>商品信息</h3><ChevronDown size={14}/></summary>
-          <div className="productFields"><label>商品编码<div className="lineRow"><input value={code} onChange={e=>{setCode(e.target.value);setDirty(true)}} placeholder="输入商品编码"/><button title="加载模板" onClick={()=>void load()}><FolderOpen size={15}/></button></div></label>
-          <label>条码<input value={barcode} onChange={e=>{setBarcode(e.target.value);setDirty(true)}} placeholder="输入条码"/></label>
-          <label>产品明细<input value={details} onChange={e=>{setDetails(e.target.value);setDirty(true)}} placeholder="名称、规格等"/></label></div></details></section>
+          <div className="productFields"><label><span className="fieldLabel">{FIELD_GUIDES.productCode.label}{FIELD_GUIDES.productCode.required&&<i className="requiredMark">{REQUIRED_BADGE}</i>}</span><div className="lineRow"><input id={FIELD_GUIDES.productCode.domId} value={code} onChange={e=>{setCode(e.target.value);setDirty(true)}} placeholder={FIELD_GUIDES.productCode.placeholder}/><button title="加载模板" onClick={()=>void load()}><FolderOpen size={15}/></button></div></label>
+          <label>{PROJECT_FIELDS.barcode.label}<input value={barcode} onChange={e=>{setBarcode(e.target.value);setDirty(true)}} placeholder={PROJECT_FIELDS.barcode.placeholder}/></label>
+          <label>{PROJECT_FIELDS.details.label}<input value={details} onChange={e=>{setDetails(e.target.value);setDirty(true)}} placeholder={PROJECT_FIELDS.details.placeholder}/></label></div></details></section>
       </aside>}
     </div>
     <footer><span><Keyboard size={13}/> {demo?'本地示例':'局域网工作区'}</span><span className="footerStatus">{dirty?'未保存修改':version?'已保存 V'+version:'就绪'}</span><span>得物工作台</span></footer>
@@ -124,10 +162,21 @@ function App() {
       defaultLibrary={library==='全部品牌'?'默认素材库':library}/>
     {recovery&&<div className="overlay"><div className="dialog"><h2>恢复上次草稿</h2><p>发现未保存的本地草稿 {recovery.code || '未命名商品'}。</p>
       <button className="primary" onClick={()=>{setCode(recovery.code);setLoadedCode(recovery.code);setBarcode(recovery.barcode);setDetails(recovery.details);setVersion(recovery.version);update(recovery.template,false);setDirty(true);setRecovery(null)}}>恢复草稿</button>
-      <button onClick={()=>{localStorage.removeItem('dewu.draft');setRecovery(null)}}>丢弃草稿</button></div></div>}
+      <button onClick={()=>{clearDraft();setRecovery(null)}}>丢弃草稿</button></div></div>}
     {message&&<div className="toast">{message}</div>}
+    {assetMenu&&<div className="contextMenu" style={{left:Math.max(8,Math.min(assetMenu.x,window.innerWidth-156)),top:Math.max(8,Math.min(assetMenu.y,window.innerHeight-92))}} onPointerDown={e=>e.stopPropagation()} onContextMenu={e=>e.preventDefault()}>
+      <button onClick={()=>openRename(assetMenu.asset)}><Pencil size={14}/>重命名</button>
+      <button className="danger" onClick={()=>void handleDeleteAsset(assetMenu.asset)}><Trash2 size={14}/>删除</button>
+    </div>}
+    {renaming&&<div className="overlay"><form className="dialog" onSubmit={e=>{e.preventDefault();void submitRename()}}>
+      <div className="between"><h2>重命名素材</h2><button type="button" disabled={renameBusy} onClick={()=>setRenaming(null)}><X size={16}/></button></div>
+      <label>{ASSET_FIELDS.barcode.label}<input autoFocus value={renameForm.barcode} onChange={e=>setRenameForm(f=>({...f,barcode:e.target.value}))} placeholder={ASSET_FIELDS.barcode.placeholder} disabled={renameBusy}/></label>
+      <label>{ASSET_FIELDS.name.label}<input value={renameForm.name} onChange={e=>setRenameForm(f=>({...f,name:e.target.value}))} placeholder={ASSET_FIELDS.name.placeholder} disabled={renameBusy}/></label>
+      {renameError&&<p className="importError">{renameError}</p>}
+      <div className="dialogActions"><button type="button" disabled={renameBusy} onClick={()=>setRenaming(null)}>取消</button><button type="submit" className="primary" disabled={renameBusy}>{renameBusy?'正在保存…':'保存'}</button></div>
+    </form></div>}
     {dialog&&dialog!=='import'&&<div className="overlay"><div className="dialog"><div className="between"><h2>{dialog==='settings'?'连接设置':dialog==='search'?'查找商品':'使用帮助'}</h2><button onClick={()=>setDialog(null)}><X size={16}/></button></div>
-      {dialog==='settings'?<><label>主机地址<input value={address} onChange={e=>setAddress(e.target.value)} placeholder="http://192.168.1.10:8787"/></label><label>访问凭据<input type="password" value={credential} onChange={e=>setCredential(e.target.value)}/></label><button className="primary" onClick={connect}>连接主机</button></>:dialog==='search'?<><label>商品编码、条码或产品明细<input value={productQuery} onChange={e=>setProductQuery(e.target.value)}/></label>
+      {dialog==='settings'?<><label>{HOST_FIELDS.url.label}<input value={address} onChange={e=>setAddress(e.target.value)} placeholder={HOST_FIELDS.url.placeholder}/></label><label>{HOST_FIELDS.credential.label}<input type="password" value={credential} onChange={e=>setCredential(e.target.value)} placeholder={HOST_FIELDS.credential.placeholder}/></label><button className="primary" onClick={connect}>连接主机</button></>:dialog==='search'?<><label>商品编码、条码或产品明细<input value={productQuery} onChange={e=>setProductQuery(e.target.value)}/></label>
       <button className="primary" onClick={()=>void findProducts(productQuery)}>搜索</button>
       <div className="layerList">{matches.map(p=><button key={p.code} onClick={()=>{setDialog(null);void load(p.code)}}>{p.code} · {p.details} · {p.barcode}</button>)}</div></>:<><p>点击素材添加主产品和赠品。拖动画布中的图片调整位置，使用边角缩放和旋转手柄调整。填写商品编码后保存模板，导出时自动保存成品。</p><button className="primary" onClick={()=>setDialog(null)}>知道了</button></>}
     </div></div>}
@@ -135,6 +184,21 @@ function App() {
 }
 export default App
 
+
+function SizeField({value,min,max,onChange}:{value:number;min:number;max:number;onChange:(v:number)=>void}) {
+  const [draft,setDraft]=useState(String(value))
+  useEffect(()=>{setDraft(String(value))},[value])
+  const commit=(raw:string)=>{
+    const n=Math.round(Number(raw))
+    if(!raw.trim()||!Number.isFinite(n)){setDraft(String(value));return}
+    const next=Math.max(min,Math.min(max,n))
+    setDraft(String(next))
+    if(next!==value)onChange(next)
+  }
+  return <label className="sizeField" title={`${min}–${max} px`}><span>边长</span><input aria-label="输出边长" type="number" min={min} max={max} value={draft}
+    onChange={e=>{const raw=e.target.value;setDraft(raw);const n=Math.round(Number(raw));if(raw.trim()!==''&&Number.isFinite(n)&&n>=min&&n<=max&&n!==value)onChange(n)}}
+    onBlur={e=>commit(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur()}}/><span>px</span></label>
+}
 
 function ModeGlyph({variant}:{variant:number}) {
   return <svg className="modeGlyph" viewBox="0 0 58 34" fill="none" aria-hidden="true">

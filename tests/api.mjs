@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdtemp, mkdir, cp, rm, rename, writeFile, readFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, cp, rm, rename, writeFile, readFile, access } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -34,6 +34,13 @@ try {
   assert.equal((await call('/assets/import','POST',{...upload,library:'../escape'}))[0],400)
   assert.equal((await call('/assets/import','POST',{...upload,data:'bm90IGFuIGltYWdl'}))[0],400)
   assert((await call('/assets'))[1].some(a=>a.id===imported.id))
+  const [renameAssetStatus,renamedImport]=await call('/assets/'+imported.id,'PATCH',{barcode:'000124',name:'导入产品改名'})
+  assert.equal(renameAssetStatus,200)
+  assert.equal(renamedImport.name,'导入产品改名')
+  assert.equal(renamedImport.barcode,'000124')
+  assert((await call('/assets'))[1].some(a=>a.id===imported.id&&a.name==='导入产品改名'&&a.barcode==='000124'))
+  assert.equal((await call('/assets/'+imported.id,'PATCH',{barcode:'bad_id',name:'无效'}))[0],400)
+  await access(join(root,'assets','导入测试','000124_导入产品改名.webp'))
 
   const template={mode:'text',format:'png',size:400,layers:[
     {id:'main',assetId:assets[0].id,role:'main',x:80,y:80,width:580,height:580,rotation:0},
@@ -43,7 +50,13 @@ try {
   const payload={code:'TEST-001',barcode:'0001234567890',details:'测试商品',version:0,template}
   const saves=await Promise.all([call('/template','PUT',payload),call('/template','PUT',payload)])
   assert.deepEqual(saves.map(r=>r[0]).sort(),[200,409])
+  const [versionStatus,versionSnapshot]=await call('/template/version?code=TEST-001&version=1')
+  assert.equal(versionStatus,200)
+  assert.equal(versionSnapshot.code,'TEST-001')
+  assert.equal(versionSnapshot.version,1)
+  assert.equal(versionSnapshot.template.layers.length,3)
   const exp={code:payload.code,version:1,requestId:randomUUID(),format:'png',size:400}
+  assert.equal((await call('/exports','POST',{...exp,requestId:randomUUID(),version:0}))[0],400)
   const [status,record]=await call('/exports','POST',exp);assert.equal(status,200)
   assert.equal((await call('/exports','POST',exp))[1].id,record.id)
   assert.equal((await call('/exports','POST',{...exp,size:500}))[0],400)
@@ -75,12 +88,38 @@ try {
   assert.equal(saveJpg,200)
   const [importSave]=await call('/template','PUT',{...payload,code:'IMPORT-001',version:0,template:{...template,layers:[{...template.layers[0],assetId:imported.id}]}})
   assert.equal(importSave,200)
+  assert.equal((await call('/assets/'+imported.id,'DELETE'))[0],200)
+  const [,afterDelete]=await call('/assets')
+  assert(afterDelete.some(a=>a.id===imported.id&&a.archived))
+  assert(!afterDelete.some(a=>a.id===imported.id&&!a.archived))
+  assert.equal((await fetch('http://127.0.0.1:'+port+'/api/files/'+imported.id,{headers:{'x-dewu-token':token}})).status,200)
+  const [deletedExportStatus]=await call('/exports','POST',{code:'IMPORT-001',version:1,requestId:randomUUID(),format:'png',size:400})
+  assert.equal(deletedExportStatus,200)
+  const [renameProductStatus,renamedProduct]=await call('/products/rename','POST',{code:'IMPORT-001',newCode:'IMPORT-002'})
+  assert.equal(renameProductStatus,200)
+  assert.equal(renamedProduct.code,'IMPORT-002')
+  assert.equal((await call('/products?code=IMPORT-001'))[1],null)
+  assert.equal((await call('/products?code=IMPORT-002'))[1].version,1)
+  assert.equal((await call('/exports?q=IMPORT-002'))[1].length,1)
+  assert.equal((await call('/products/rename','POST',{code:'IMPORT-002',newCode:'TEST-001'}))[0],409)
 
   const [jpgStatus,jpgRecord]=await call('/exports','POST',{...exp,version:2,format:'jpg',size:800,requestId:randomUUID()})
   assert.equal(jpgStatus,200)
   const jpg=Buffer.from(await (await fetch('http://127.0.0.1:'+port+jpgRecord.url,{headers:{'x-dewu-token':token}})).arrayBuffer())
   assert.equal(jpg.readUInt16BE(0),0xffd8)
-  console.log('通过鉴权、并发冲突、PNG 导出、幂等、搜索及素材改名测试')
+  const [saveJpgCustom]=await call('/template','PUT',{...payload,version:2,template:{...template,format:'jpg',jpgSize:1200}})
+  assert.equal(saveJpgCustom,200)
+  const expCustom={code:payload.code,version:3,requestId:randomUUID(),format:'jpg',size:1200}
+  const [customJpgStatus,customJpgRecord]=await call('/exports','POST',expCustom)
+  assert.equal(customJpgStatus,200)
+  const customJpg=Buffer.from(await (await fetch('http://127.0.0.1:'+port+customJpgRecord.url,{headers:{'x-dewu-token':token}})).arrayBuffer())
+  assert.equal(customJpg.readUInt16BE(0),0xffd8)
+  let jpegSize=null
+  for(let off=2;off<customJpg.length-9;){if(customJpg[off]!==0xff){off++;continue}const marker=customJpg[off+1];if(marker>=0xc0&&marker<=0xc3){jpegSize=[customJpg.readUInt16BE(off+7),customJpg.readUInt16BE(off+5)];break}if(marker===0xd8||marker===0xd9){off+=2;continue}off+=2+customJpg.readUInt16BE(off+2)}
+  assert.deepEqual(jpegSize,[1200,1200])
+  assert.equal((await call('/exports','POST',{...expCustom,size:800,requestId:randomUUID()}))[0],400)
+  assert.equal((await call('/template','PUT',{...payload,version:3,template:{...template,format:'jpg',jpgSize:3000}}))[0],400)
+  console.log('通过鉴权、并发冲突、PNG 导出、白底 JPG 自定义尺寸、幂等、搜索及素材改名测试')
 } finally {
   child.kill()
   await new Promise(resolve=>child.once('exit',resolve))

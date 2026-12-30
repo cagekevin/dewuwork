@@ -1,3 +1,4 @@
+use crate::fields::{normalize_asset_fields, AssetFields};
 use crate::render;
 use crate::state::{id, missing, Api, App, Search};
 use axum::{
@@ -18,6 +19,12 @@ pub(crate) struct Asset {
     name: String,
     url: String,
     archived: bool,
+}
+impl Asset {
+    fn from_fields(id: String, library: String, barcode: String, name: String, archived: bool) -> Self {
+        let url = format!("/api/files/{id}");
+        Self { id, library, barcode, name, url, archived }
+    }
 }
 type PreviousAsset = (String, String, String, String, String, String);
 type FoundAsset = (
@@ -185,13 +192,8 @@ pub(crate) async fn assets(State(a): State<App>, Query(q): Query<Search>) -> Api
         .bind(&term).bind(&term).bind(&term).fetch_all(&a.db).await.map_err(anyhow::Error::from)?;
     Ok(Json(
         rows.into_iter()
-            .map(|(id, library, barcode, name, present)| Asset {
-                url: format!("/api/files/{id}"),
-                id,
-                library,
-                barcode,
-                name,
-                archived: present == 0,
+            .map(|(id, library, barcode, name, present)| {
+                Asset::from_fields(id, library, barcode, name, present == 0)
             })
             .collect(),
     ))
@@ -251,47 +253,6 @@ pub(crate) struct ImportAsset {
     data: String,
 }
 
-fn valid_part(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 100
-        && value != "."
-        && value != ".."
-        && !value.ends_with([' ', '.'])
-        && !value
-            .chars()
-            .any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
-        && !matches!(
-            value
-                .split('.')
-                .next()
-                .unwrap_or("")
-                .to_ascii_uppercase()
-                .as_str(),
-            "CON"
-                | "PRN"
-                | "AUX"
-                | "NUL"
-                | "COM1"
-                | "COM2"
-                | "COM3"
-                | "COM4"
-                | "COM5"
-                | "COM6"
-                | "COM7"
-                | "COM8"
-                | "COM9"
-                | "LPT1"
-                | "LPT2"
-                | "LPT3"
-                | "LPT4"
-                | "LPT5"
-                | "LPT6"
-                | "LPT7"
-                | "LPT8"
-                | "LPT9"
-        )
-}
-
 pub(crate) async fn import_asset(
     State(app): State<App>,
     Json(input): Json<ImportAsset>,
@@ -299,17 +260,8 @@ pub(crate) async fn import_asset(
     use crate::state::{bad, Failure};
     use axum::http::StatusCode;
     use base64::Engine;
-    let library = input.library.trim().to_owned();
-    let barcode = input.barcode.trim().to_owned();
-    let name = input.name.trim().to_owned();
-    if !valid_part(&library)
-        || !valid_part(&barcode)
-        || barcode.contains('_')
-        || !valid_part(&name)
-        || format!("{barcode}_{name}").len() > 220
-    {
-        return Err(bad("品牌、条码或名称无效，条码不能包含下划线"));
-    }
+    let AssetFields { library, barcode, name } =
+        normalize_asset_fields(&input.library, &input.barcode, &input.name)?;
     if input.data.len() > 22 * 1024 * 1024 {
         return Err(bad("图片不能超过 16 MB"));
     }
@@ -389,14 +341,123 @@ pub(crate) async fn import_asset(
             .fetch_one(&app.db)
             .await
             .map_err(anyhow::Error::from)?;
-        Ok(Json(Asset {
-            url: format!("/api/files/{aid}"),
-            id: aid,
-            library,
-            barcode,
-            name,
-            archived: false,
-        }))
+        Ok(Json(Asset::from_fields(aid, library, barcode, name, false)))
     });
     task.await.map_err(|e| anyhow::anyhow!("{e}"))?
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct RenameAsset {
+    barcode: String,
+    name: String,
+}
+
+pub(crate) async fn rename_asset(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Json(input): Json<RenameAsset>,
+) -> Api<Json<Asset>> {
+    use crate::state::{bad, Failure};
+    use axum::http::StatusCode;
+    let fields = normalize_asset_fields("library", &input.barcode, &input.name)?;
+    let barcode = fields.barcode;
+    let name = fields.name;
+    let _guard = app.scan_lock.lock().await;
+    let row: Option<(String, String, String, String, i64)> = sqlx::query_as(
+        "SELECT path,library,barcode,name,present FROM assets WHERE id=?",
+    )
+    .bind(&id)
+    .fetch_optional(&app.db)
+    .await
+    .map_err(anyhow::Error::from)?;
+    let (path, library, old_barcode, old_name, present) = row.ok_or_else(missing)?;
+    if present == 0 || path.starts_with("@archived/") {
+        return Err(bad("已归档或已删除的素材不能重命名"));
+    }
+    if barcode == old_barcode && name == old_name {
+        return Ok(Json(Asset::from_fields(id, library, barcode, name, false)));
+    }
+    let old_rel = std::path::PathBuf::from(&path);
+    let ext = old_rel
+        .extension()
+        .and_then(|v| v.to_str())
+        .unwrap_or("")
+        .to_owned();
+    let file_name = if ext.is_empty() {
+        format!("{barcode}_{name}")
+    } else {
+        format!("{barcode}_{name}.{ext}")
+    };
+    let new_rel_path = std::path::Path::new(&library).join(&file_name);
+    let new_rel = new_rel_path.to_string_lossy().into_owned();
+    let old_abs = app.root.join("assets").join(&old_rel);
+    let new_abs = app.root.join("assets").join(&new_rel_path);
+    let same_file = old_rel.to_string_lossy().eq_ignore_ascii_case(&new_rel);
+    if !same_file && tokio::fs::try_exists(&new_abs).await.map_err(anyhow::Error::from)? {
+        return Err(Failure(
+            StatusCode::CONFLICT,
+            "同名素材已存在，请修改名称".into(),
+        ));
+    }
+    let conflict: Option<String> =
+        sqlx::query_scalar("SELECT id FROM assets WHERE path=? AND id<>?")
+            .bind(&new_rel)
+            .bind(&id)
+            .fetch_optional(&app.db)
+            .await
+            .map_err(anyhow::Error::from)?;
+    if conflict.is_some() {
+        return Err(Failure(
+            StatusCode::CONFLICT,
+            "同名素材已存在，请修改名称".into(),
+        ));
+    }
+    if old_abs != new_abs {
+        tokio::fs::rename(&old_abs, &new_abs)
+            .await
+            .map_err(|e| anyhow::anyhow!("重命名素材文件失败：{e}"))?;
+    }
+    if let Err(err) = sqlx::query("UPDATE assets SET path=?,barcode=?,name=? WHERE id=?")
+        .bind(&new_rel)
+        .bind(&barcode)
+        .bind(&name)
+        .bind(&id)
+        .execute(&app.db)
+        .await
+    {
+        if old_abs != new_abs {
+            let _ = tokio::fs::rename(&new_abs, &old_abs).await;
+        }
+        return Err(anyhow::Error::from(err).into());
+    }
+    Ok(Json(Asset::from_fields(id, library, barcode, name, false)))
+}
+
+pub(crate) async fn delete_asset(
+    State(app): State<App>,
+    Path(id): Path<String>,
+) -> Api<Json<Value>> {
+    let _guard = app.scan_lock.lock().await;
+    let row: Option<(String, i64)> = sqlx::query_as("SELECT path,present FROM assets WHERE id=?")
+        .bind(&id)
+        .fetch_optional(&app.db)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let (path, present) = row.ok_or_else(missing)?;
+    if present == 0 || path.starts_with("@archived/") {
+        return Ok(Json(json!({"ok": true})));
+    }
+    let abs = app.root.join("assets").join(&path);
+    if tokio::fs::try_exists(&abs).await.map_err(anyhow::Error::from)? {
+        tokio::fs::remove_file(&abs)
+            .await
+            .map_err(|e| anyhow::anyhow!("删除素材文件失败：{e}"))?;
+    }
+    sqlx::query("UPDATE assets SET present=0,path=? WHERE id=?")
+        .bind(format!("@archived/{id}"))
+        .bind(&id)
+        .execute(&app.db)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(Json(json!({"ok": true})))
 }

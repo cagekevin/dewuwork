@@ -1,12 +1,13 @@
 mod assets;
 mod exports;
+mod fields;
 mod products;
 mod render;
 mod state;
 
 use axum::{
     extract::DefaultBodyLimit,
-    routing::{get, post, put},
+    routing::{get, patch, post, put},
     Json, Router,
 };
 use serde_json::{json, Value};
@@ -73,9 +74,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/assets", get(assets::assets))
         .route("/api/assets/scan", post(assets::rescan))
         .route("/api/assets/import", post(assets::import_asset))
+        .route("/api/assets/{id}", patch(assets::rename_asset).delete(assets::delete_asset))
         .route("/api/files/{id}", get(assets::file))
         .route("/api/files/{id}/thumb", get(assets::thumb))
         .route("/api/products", get(products::products))
+        .route("/api/products/rename", post(products::rename))
         .route("/api/template/version", get(products::version))
         .route("/api/template", put(products::save))
         .route("/api/exports", get(exports::exports).post(exports::export))

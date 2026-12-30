@@ -1,6 +1,6 @@
 import { create } from 'zustand'
-import type { Template, Layer } from './types'
-export const emptyTemplate = (): Template => ({ layers: [], mode: 'main', format: 'jpg', size: 500 })
+import { createEmptyTemplate } from './entities.ts'
+import type { Template, Layer } from './entities.ts'
 type Store = {
   template: Template; selected: string | null; history: Template[]; future: Template[]; dirty: boolean
   setDirty: (dirty: boolean) => void
@@ -10,7 +10,7 @@ type Store = {
   undo: () => void; redo: () => void
 }
 export const useEditor = create<Store>((set, get) => ({
-  template: emptyTemplate(), selected: null, history: [], future: [], dirty: false,
+  template: createEmptyTemplate(), selected: null, history: [], future: [], dirty: false,
   setDirty: dirty => set({ dirty }),
   update: (next, record = true) => set(s => ({ template: next, dirty: record, ...(record ? { history: [...s.history.slice(-49), s.template], future: [] } : { history: [], future: [] }) })),
   select: selected => set({ selected }),

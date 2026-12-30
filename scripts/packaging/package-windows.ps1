@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $Output = Join-Path $Root 'packing\Windows'
 New-Item -ItemType Directory -Force -Path $Output | Out-Null

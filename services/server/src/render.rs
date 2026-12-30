@@ -23,10 +23,13 @@ pub struct Layer {
     pub color: Option<String>,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Template {
     pub layers: Vec<Layer>,
     pub format: String,
     pub size: u32,
+    #[serde(default)]
+    pub jpg_size: Option<u32>,
     pub mode: String,
 }
 
@@ -41,6 +44,7 @@ pub fn validate(t: &Template) -> Result<()> {
     );
     let mut ids = std::collections::HashSet::new();
     for l in &t.layers {
+        ensure!(!l.id.is_empty(), "图层 ID 不能为空");
         ensure!(ids.insert(&l.id), "图层 ID 重复");
         ensure!(
             [l.x, l.y, l.width, l.height, l.rotation]
@@ -63,8 +67,14 @@ pub fn validate(t: &Template) -> Result<()> {
                 "字号无效"
             );
         } else {
-            ensure!(l.asset_id.is_some(), "缺少素材")
+            ensure!(
+                l.asset_id.as_deref().is_some_and(|id| !id.is_empty()),
+                "缺少素材"
+            )
         }
+    }
+    if let Some(jpg_size) = t.jpg_size {
+        ensure!((100..=2000).contains(&jpg_size), "输出设置无效");
     }
     ensure!(
         (t.format == "jpg" && t.size >= 100 && t.size <= 600)
@@ -131,7 +141,8 @@ fn text_image(l: &Layer, scale: f32) -> Result<RgbaImage> {
     let fs = l.font_size.unwrap_or(40.) * scale;
     let font = font.as_scaled(fs);
     let text = l.text.as_deref().unwrap_or("");
-    let mut glyphs = Vec::new();
+    let mut glyph_ids = Vec::new();
+    let mut positions = Vec::new();
     let mut x = 0.;
     let mut prev = None;
     for c in text.chars() {
@@ -139,12 +150,16 @@ fn text_image(l: &Layer, scale: f32) -> Result<RgbaImage> {
         if let Some(p) = prev {
             x += font.kern(p, gid)
         }
-        glyphs.push(gid.with_scale_and_position(fs, point(x, font.ascent())));
+        glyph_ids.push(gid);
+        positions.push(x);
         x += font.h_advance(gid);
         prev = Some(gid);
     }
-    let w = (x.ceil() as u32 + 4).clamp(1, 8192);
+    let text_w = x.max(0.);
+    // The layer box defines the text width; text is centered horizontally inside it.
+    let w = (l.width * scale).round().clamp(1., 8192.) as u32;
     let h = (font.height().ceil() as u32 + 4).clamp(1, 2048);
+    let offset_x = (w as f32 - text_w) / 2.;
     let mut out = RgbaImage::new(w, h);
     let color = l
         .color
@@ -156,7 +171,8 @@ fn text_image(l: &Layer, scale: f32) -> Result<RgbaImage> {
     } else {
         0x222222
     };
-    for glyph in glyphs {
+    for (gid, pos) in glyph_ids.into_iter().zip(positions) {
+        let glyph = gid.with_scale_and_position(fs, point(pos + offset_x, font.ascent()));
         if let Some(outline) = font.outline_glyph(glyph) {
             let b = outline.px_bounds();
             outline.draw(|gx, gy, c| {
