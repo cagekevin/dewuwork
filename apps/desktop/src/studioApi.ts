@@ -6,7 +6,7 @@ import {
   normalizeProjectFields,
   normalizeProjectRecord,
   normalizeTemplate,
-  normalizeVersionSnapshot,
+  normalizeVersionResponse,
   validateExportRequest,
 } from './entities'
 import type { Asset, AssetFields, ExportRecord, ExportRequest, Product, ProjectFields, Template, VersionSnapshot } from './entities'
@@ -50,10 +50,13 @@ export const studioApi = {
     })
     return { code: normalizeProjectFields({ code: result.code }).code }
   },
-  getVersion: async (code: string, version: number) =>
-    normalizeVersionSnapshot(await api<VersionSnapshot>(
-      '/template/version?code=' + encodeURIComponent(normalizeProjectFields({ code }).code) + '&version=' + version,
-    )),
+  getVersion: async (code: string, version: number) => {
+    const targetCode = normalizeProjectFields({ code }).code
+    const raw = await api<VersionSnapshot | Template>(
+      '/template/version?code=' + encodeURIComponent(targetCode) + '&version=' + version,
+    )
+    return normalizeVersionResponse(raw, targetCode, version)
+  },
 
   listExports: async (query: string) =>
     (await api<ExportRecord[]>('/exports?q=' + encodeURIComponent(query))).map(normalizeExportRecord),
