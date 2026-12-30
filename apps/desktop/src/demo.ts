@@ -13,7 +13,7 @@ export const demoTemplate:Template={mode:'gift',format:'jpg',size:500,layers:[
 type DB={products:Product[]; exports:ExportRecord[]}
 const read=():DB=>{try{return JSON.parse(localStorage.getItem('dewu.demo.db')||'{"products":[],"exports":[]}')}catch{return {products:[],exports:[]}}}
 const write=(db:DB)=>localStorage.setItem('dewu.demo.db',JSON.stringify(db))
-type AssetMeta=Record<string,Partial<Pick<Asset,'barcode'|'name'|'archived'>>>
+type AssetMeta=Record<string,Partial<Pick<Asset,'library'|'barcode'|'name'|'archived'>>>
 const readMeta=():AssetMeta=>{try{return JSON.parse(localStorage.getItem('dewu.demo.assetMeta')||'{}')}catch{return {}}}
 const writeMeta=(meta:AssetMeta)=>localStorage.setItem('dewu.demo.assetMeta',JSON.stringify(meta))
 const readImported=():Asset[]=>{try{return JSON.parse(localStorage.getItem('dewu.demo.assets')||'[]')}catch{return []}}
@@ -46,15 +46,15 @@ export async function demoApi(path:string,options?:RequestInit):Promise<unknown>
     if(!existing)throw new Error('素材不存在')
     if(existing.archived)throw new Error('已归档或已删除的素材不能重命名')
     if(options?.method==='PATCH'){
-      const p=JSON.parse(String(options.body)) as {barcode:string;name:string}
-      const fields=normalizeAssetFields({library:existing.library,barcode:p.barcode,name:p.name})
+      const p=JSON.parse(String(options.body)) as {library?:string;barcode:string;name:string}
+      const fields=normalizeAssetFields({library:p.library||existing.library,barcode:p.barcode,name:p.name})
       const issue=validateAssetFields(fields)[0]
       if(issue)throw new Error(issue.message)
-      if(allAssets().some(a=>!a.archived&&a.id!==id&&a.library===existing.library&&a.barcode===fields.barcode&&a.name===fields.name))throw new Error('同名素材已存在，请修改名称')
+      if(allAssets().some(a=>!a.archived&&a.id!==id&&a.library===fields.library&&a.barcode===fields.barcode&&a.name===fields.name))throw new Error('同名素材已存在，请修改名称')
       if(demoAssets.some(a=>a.id===id)){
-        const meta=readMeta();meta[id]={...meta[id],barcode:fields.barcode,name:fields.name};writeMeta(meta)
+        const meta=readMeta();meta[id]={...meta[id],...fields};writeMeta(meta)
       }else{
-        writeImported(readImported().map(a=>a.id===id?{...a,barcode:fields.barcode,name:fields.name}:a))
+        writeImported(readImported().map(a=>a.id===id?{...a,...fields}:a))
       }
       return {...existing,...fields}
     }
@@ -99,6 +99,7 @@ export async function demoApi(path:string,options?:RequestInit):Promise<unknown>
     if(templateIssue)throw new Error(templateIssue.message)
     const old=db.products.find(v=>v.code===fields.code)
     if((old?.version||0)!==p.version)throw new Error('示例模板版本冲突')
+    if(old?.version===p.version&&old.template&&JSON.stringify(normalizeTemplate(old.template))===JSON.stringify(template)&&old.barcode===fields.barcode&&old.details===fields.details)return {version:old.version}
     const saved:Product={...p,...fields,template,version:p.version+1}
     db.products=[saved,...db.products.filter(v=>v.code!==fields.code)];write(db);return {version:saved.version}
   }

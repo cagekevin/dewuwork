@@ -162,6 +162,28 @@ pub(crate) async fn save(State(a): State<App>, Json(s): Json<Save>) -> Api<Json<
         }
     }
     let mut tx = a.db.begin().await.map_err(anyhow::Error::from)?;
+    if s.version > 0 {
+        let existing: Option<(String, String, i64, String)> = sqlx::query_as(
+            "SELECT barcode,details,version,template FROM products WHERE code=?",
+        )
+        .bind(&fields.code)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(anyhow::Error::from)?;
+        if let Some((barcode, details, version, template)) = existing {
+            let same_template = serde_json::from_str::<Value>(&template)
+                .map(|value| value == s.template)
+                .unwrap_or(false);
+            if version == s.version
+                && barcode == fields.barcode
+                && details == fields.details
+                && same_template
+            {
+                tx.commit().await.map_err(anyhow::Error::from)?;
+                return Ok(Json(json!({"version": version})));
+            }
+        }
+    }
     let result=if s.version==0 {
         sqlx::query("INSERT OR IGNORE INTO products(code,barcode,details,version,template) VALUES(?,?,?,1,?)")
             .bind(&fields.code).bind(&fields.barcode).bind(&fields.details).bind(s.template.to_string()).execute(&mut *tx).await

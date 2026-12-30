@@ -41,6 +41,11 @@ try {
   assert((await call('/assets'))[1].some(a=>a.id===imported.id&&a.name==='导入产品改名'&&a.barcode==='000124'))
   assert.equal((await call('/assets/'+imported.id,'PATCH',{barcode:'bad_id',name:'无效'}))[0],400)
   await access(join(root,'assets','导入测试','000124_导入产品改名.webp'))
+  const [moveAssetStatus,movedImport]=await call('/assets/'+imported.id,'PATCH',{library:'唯品素材库',barcode:'000124',name:'导入产品改名'})
+  assert.equal(moveAssetStatus,200)
+  assert.equal(movedImport.library,'唯品素材库')
+  await access(join(root,'assets','唯品素材库','000124_导入产品改名.webp'))
+  await assert.rejects(access(join(root,'assets','导入测试','000124_导入产品改名.webp')))
 
   const template={mode:'text',format:'png',size:400,layers:[
     {id:'main',assetId:assets[0].id,role:'main',x:80,y:80,width:580,height:580,rotation:0},
@@ -55,6 +60,10 @@ try {
   assert.equal(versionSnapshot.code,'TEST-001')
   assert.equal(versionSnapshot.version,1)
   assert.equal(versionSnapshot.template.layers.length,3)
+  const [noopSaveStatus,noopSave]=await call('/template','PUT',{...payload,version:1})
+  assert.equal(noopSaveStatus,200)
+  assert.equal(noopSave.version,1)
+  assert.equal((await call('/template/version?code=TEST-001&version=2'))[0],404)
   const exp={code:payload.code,version:1,requestId:randomUUID(),format:'png',size:400}
   assert.equal((await call('/exports','POST',{...exp,requestId:randomUUID(),version:0}))[0],400)
   const [status,record]=await call('/exports','POST',exp);assert.equal(status,200)

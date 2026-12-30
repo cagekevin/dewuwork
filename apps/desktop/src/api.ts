@@ -3,12 +3,16 @@ import { loadHostConfig } from './entities'
 import { demoApi, demoMode } from './demo'
 export async function request(path: string, options?: RequestInit) {
   const config = loadHostConfig()
-  return fetch(config.url + '/api' + path, { ...options, headers: { 'Content-Type': 'application/json', 'x-dewu-token': config.credential, ...options?.headers } })
+  try {
+    return await fetch(config.url + '/api' + path, { ...options, headers: { 'Content-Type': 'application/json', 'x-dewu-token': config.credential, ...options?.headers } })
+  } catch {
+    throw new Error('无法连接主机，请检查主机地址、端口和局域网连接')
+  }
 }
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
   if (demoMode) return await demoApi(path,options) as T
   const response = await request(path, options)
-  const data = await response.json()
+  const data = await response.json().catch(() => ({}))
   if (!response.ok) {
     const serverMessage = typeof data?.error === 'string' ? data.error : ''
     if (response.status === 409 && (!serverMessage || serverMessage.includes('商品'))) {

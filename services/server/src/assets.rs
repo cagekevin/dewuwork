@@ -348,6 +348,7 @@ pub(crate) async fn import_asset(
 
 #[derive(serde::Deserialize)]
 pub(crate) struct RenameAsset {
+    library: Option<String>,
     barcode: String,
     name: String,
 }
@@ -359,9 +360,6 @@ pub(crate) async fn rename_asset(
 ) -> Api<Json<Asset>> {
     use crate::state::{bad, Failure};
     use axum::http::StatusCode;
-    let fields = normalize_asset_fields("library", &input.barcode, &input.name)?;
-    let barcode = fields.barcode;
-    let name = fields.name;
     let _guard = app.scan_lock.lock().await;
     let row: Option<(String, String, String, String, i64)> = sqlx::query_as(
         "SELECT path,library,barcode,name,present FROM assets WHERE id=?",
@@ -370,11 +368,16 @@ pub(crate) async fn rename_asset(
     .fetch_optional(&app.db)
     .await
     .map_err(anyhow::Error::from)?;
-    let (path, library, old_barcode, old_name, present) = row.ok_or_else(missing)?;
+    let (path, old_library, old_barcode, old_name, present) = row.ok_or_else(missing)?;
     if present == 0 || path.starts_with("@archived/") {
         return Err(bad("已归档或已删除的素材不能重命名"));
     }
-    if barcode == old_barcode && name == old_name {
+    let library = input.library.unwrap_or_else(|| old_library.clone());
+    let fields = normalize_asset_fields(&library, &input.barcode, &input.name)?;
+    let library = fields.library;
+    let barcode = fields.barcode;
+    let name = fields.name;
+    if library == old_library && barcode == old_barcode && name == old_name {
         return Ok(Json(Asset::from_fields(id, library, barcode, name, false)));
     }
     let old_rel = std::path::PathBuf::from(&path);
@@ -413,12 +416,18 @@ pub(crate) async fn rename_asset(
         ));
     }
     if old_abs != new_abs {
+        if let Some(parent) = new_abs.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| anyhow::anyhow!("创建素材库目录失败：{e}"))?;
+        }
         tokio::fs::rename(&old_abs, &new_abs)
             .await
             .map_err(|e| anyhow::anyhow!("重命名素材文件失败：{e}"))?;
     }
-    if let Err(err) = sqlx::query("UPDATE assets SET path=?,barcode=?,name=? WHERE id=?")
+    if let Err(err) = sqlx::query("UPDATE assets SET path=?,library=?,barcode=?,name=? WHERE id=?")
         .bind(&new_rel)
+        .bind(&library)
         .bind(&barcode)
         .bind(&name)
         .bind(&id)

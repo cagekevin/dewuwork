@@ -16,9 +16,9 @@ function dataUrl(file: File): Promise<string> {
   })
 }
 
-export function AssetImport({ open, canOpen, onOpen, onClose, onImported, defaultLibrary }: {
+export function AssetImport({ open, canOpen, onOpen, onClose, onImported, defaultLibrary, libraries }: {
   open: boolean; canOpen: boolean; onOpen: () => void; onClose: () => void
-  onImported: (assets: Asset[]) => Promise<void>; defaultLibrary: string
+  onImported: (assets: Asset[]) => Promise<void>; defaultLibrary: string; libraries: string[]
 }) {
   const [items,setItems] = useState<Pending[]>([])
   const [library,setLibrary] = useState('')
@@ -121,7 +121,8 @@ export function AssetImport({ open, canOpen, onOpen, onClose, onImported, defaul
     </>}
     <input ref={el=>{folder.current=el;if(el)el.setAttribute('webkitdirectory','')}} type="file" multiple hidden onChange={e=>{append(Array.from(e.target.files||[]));e.target.value=''}}/>
     <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={e=>{append(Array.from(e.target.files||[]));e.target.value=''}}/>
-    <label>{ASSET_FIELDS.library.label}<input value={library} onChange={e=>setLibrary(e.target.value)} placeholder={ASSET_FIELDS.library.placeholder} disabled={busy}/></label>
+    <label>{ASSET_FIELDS.library.label}<input value={library} onChange={e=>setLibrary(e.target.value)} placeholder="选择或输入品牌素材库" list="import-library-options" disabled={busy} autoFocus={!defaultLibrary}/></label>
+    <datalist id="import-library-options">{libraries.map(name=><option key={name} value={name}/>)}</datalist>
     <div className="importItems">{items.map(item=><div className="importItem" key={item.id}>
       <img src={item.preview} alt="图片预览"/>
       <label>{ASSET_FIELDS.barcode.label}<input value={item.barcode} onChange={e=>change(item.id,{barcode:e.target.value})} placeholder={ASSET_FIELDS.barcode.placeholder} disabled={busy}/></label>

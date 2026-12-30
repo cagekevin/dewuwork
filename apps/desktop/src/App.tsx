@@ -16,7 +16,7 @@ function App() {
     template, selected, select, undo, redo, history, future, assets, library, setLibrary,
     query, setQuery, tab, setTab, list, setList, connected, code, setCode, barcode,
     setBarcode, details, setDetails, version, setVersion, records, recordQuery, setRecordQuery,
-    dialog, setDialog, address, setAddress, message, busy, dirty, zoom, setZoom,
+    dialog, setDialog, address, setAddress, message, messageKind, dismissMessage, busy, dirty, zoom, setZoom, canSave,
     left, setLeft, right, setRight, tool, setTool, infoOpen, setInfoOpen, demo,
     credential, setCredential, recovery, setRecovery, setLoadedCode, productQuery,
     setProductQuery, matches, stage, libraries, filtered, current, modify, add,
@@ -26,7 +26,7 @@ function App() {
   }=useStudio()
   const [assetMenu,setAssetMenu]=useState<{x:number;y:number;asset:Asset}|null>(null)
   const [renaming,setRenaming]=useState<Asset|null>(null)
-  const [renameForm,setRenameForm]=useState({barcode:'',name:''})
+  const [renameForm,setRenameForm]=useState({library:'',barcode:'',name:''})
   const [renameError,setRenameError]=useState(''),[renameBusy,setRenameBusy]=useState(false)
   const [projectEditing,setProjectEditing]=useState(false),[projectDraft,setProjectDraft]=useState('')
   const projectInput=useRef<HTMLInputElement>(null),cancelProject=useRef(false)
@@ -39,23 +39,23 @@ function App() {
     return()=>{window.removeEventListener('pointerdown',close);window.removeEventListener('scroll',close,true);window.removeEventListener('resize',close);window.removeEventListener('keydown',escape)}
   },[assetMenu])
   useEffect(()=>{if(projectEditing){projectInput.current?.focus();projectInput.current?.select()}},[projectEditing])
-  const openRename=(a:Asset)=>{setAssetMenu(null);setRenameForm({barcode:a.barcode,name:a.name});setRenameError('');setRenaming(a)}
+  const openRename=(a:Asset)=>{setAssetMenu(null);setRenameForm({library:a.library,barcode:a.barcode,name:a.name});setRenameError('');setRenaming(a)}
   const submitRename=async()=>{
     if(!renaming)return
-    const fields=normalizeAssetFields({library:renaming.library,barcode:renameForm.barcode,name:renameForm.name})
+    const fields=normalizeAssetFields(renameForm)
     const issue=validateAssetFields(fields)[0]
     if(issue){setRenameError(issue.message);return}
     setRenameBusy(true);setRenameError('')
-    try{await renameAsset(renaming.id,fields.barcode,fields.name);setRenaming(null)}catch(e){setRenameError(errText(e))}finally{setRenameBusy(false)}
+    try{await renameAsset(renaming.id,fields);setRenaming(null)}catch(e){setRenameError(errText(e))}finally{setRenameBusy(false)}
   }
   const handleDeleteAsset=async(a:Asset)=>{
     setAssetMenu(null)
     if(!window.confirm(`删除素材“${a.name}”？已使用该素材的模板仍可正常打开。`))return
-    try{await deleteAsset(a)}catch(e){notify(errText(e))}
+    try{await deleteAsset(a)}catch(e){notify(errText(e),'error')}
   }
   const commitProjectRename=async()=>{
     try{await renameProject(projectDraft);setProjectEditing(false)}
-    catch(e){notify(errText(e));setProjectEditing(false);setProjectDraft(code)}
+    catch(e){notify(errText(e),'error');setProjectEditing(false);setProjectDraft(code)}
   }
   return <div className="app">
     <header className="top">
@@ -63,13 +63,14 @@ function App() {
         <span className="brandName">得物工作台</span></div>
       <span className="topDivider"/><span className="workspaceName">图片编辑器</span>
       <div className="spacer"/>
-      <button className={'connection '+(connected?'online':'')} onClick={()=>setDialog('settings')}><i/>{demo?'示例工作区':connected?'主机在线':'未连接主机'}</button>
+      <button className={'connection '+(connected?'online':'')+(demo?' demo':'')} onClick={()=>setDialog('settings')}><i/>{demo?'示例工作区（仅本机）':connected?'主机在线':'未连接主机'}</button>
       <span className="topDivider"/>
       <button className="topGhost" title="查找商品" onClick={()=>{setDialog('search');void findProducts(productQuery)}}><Search size={17}/></button>
       <button className="topGhost" title="使用帮助" onClick={()=>setDialog('help')}><CircleHelp size={17}/></button>
-      <button className="saveBtn" disabled={busy||(!connected&&!demo)} onClick={()=>void doSave()}><Save size={15}/>保存</button>
+      <button className="saveBtn" disabled={busy||(!connected&&!demo)||!canSave} onClick={()=>void doSave()}><Save size={15}/>保存</button>
       <button className="exportBtn" disabled={busy||(!connected&&!demo)} onClick={()=>demo?void exportDemo():void exportFile()}>{busy?<LoaderCircle size={15}/>:<Download size={15}/>}导出图片</button>
     </header>
+    {demo&&<div className="demoBanner" role="status"><span>示例工作区：保存和导出只保存在本机，不会同步到共享主机。</span><button onClick={()=>setDialog('settings')}>连接主机</button></div>}
     <div className={'workspace '+(!left?'noLeft ':'')+(!right?'noRight':'')}>
       <nav className="rail" aria-label="工作区导航">
         <div className="railTop">
@@ -159,18 +160,20 @@ function App() {
     <footer><span><Keyboard size={13}/> {demo?'本地示例':'局域网工作区'}</span><span className="footerStatus">{dirty?'未保存修改':version?'已保存 V'+version:'就绪'}</span><span>得物工作台</span></footer>
     <AssetImport open={dialog==='import'} canOpen={!dialog&&!recovery&&(connected||demo)}
       onOpen={()=>setDialog('import')} onClose={()=>setDialog(null)} onImported={imported}
-      defaultLibrary={library==='全部品牌'?'默认素材库':library}/>
+      defaultLibrary={library==='全部品牌'?'':library} libraries={libraries.filter(b=>b!=='全部品牌')}/>
     {recovery&&<div className="overlay"><div className="dialog"><h2>恢复上次草稿</h2><p>发现未保存的本地草稿 {recovery.code || '未命名商品'}。</p>
       <button className="primary" onClick={()=>{setCode(recovery.code);setLoadedCode(recovery.code);setBarcode(recovery.barcode);setDetails(recovery.details);setVersion(recovery.version);update(recovery.template,false);setDirty(true);setRecovery(null)}}>恢复草稿</button>
       <button onClick={()=>{clearDraft();setRecovery(null)}}>丢弃草稿</button></div></div>}
-    {message&&<div className="toast">{message}</div>}
+    {message&&<div className={'toast'+(messageKind==='error'?' error':'')} role={messageKind==='error'?'alert':'status'}><span>{message}</span><button title="关闭提示" onClick={dismissMessage}><X size={13}/></button></div>}
     {assetMenu&&<div className="contextMenu" style={{left:Math.max(8,Math.min(assetMenu.x,window.innerWidth-156)),top:Math.max(8,Math.min(assetMenu.y,window.innerHeight-92))}} onPointerDown={e=>e.stopPropagation()} onContextMenu={e=>e.preventDefault()}>
       <button onClick={()=>openRename(assetMenu.asset)}><Pencil size={14}/>重命名</button>
       <button className="danger" onClick={()=>void handleDeleteAsset(assetMenu.asset)}><Trash2 size={14}/>删除</button>
     </div>}
     {renaming&&<div className="overlay"><form className="dialog" onSubmit={e=>{e.preventDefault();void submitRename()}}>
       <div className="between"><h2>重命名素材</h2><button type="button" disabled={renameBusy} onClick={()=>setRenaming(null)}><X size={16}/></button></div>
-      <label>{ASSET_FIELDS.barcode.label}<input autoFocus value={renameForm.barcode} onChange={e=>setRenameForm(f=>({...f,barcode:e.target.value}))} placeholder={ASSET_FIELDS.barcode.placeholder} disabled={renameBusy}/></label>
+      <label>{ASSET_FIELDS.library.label}<input list="rename-library-options" value={renameForm.library} onChange={e=>setRenameForm(f=>({...f,library:e.target.value}))} placeholder="选择或输入品牌素材库" disabled={renameBusy} autoFocus/></label>
+      <datalist id="rename-library-options">{libraries.filter(b=>b!=='全部品牌').map(name=><option key={name} value={name}/>)}</datalist>
+      <label>{ASSET_FIELDS.barcode.label}<input value={renameForm.barcode} onChange={e=>setRenameForm(f=>({...f,barcode:e.target.value}))} placeholder={ASSET_FIELDS.barcode.placeholder} disabled={renameBusy}/></label>
       <label>{ASSET_FIELDS.name.label}<input value={renameForm.name} onChange={e=>setRenameForm(f=>({...f,name:e.target.value}))} placeholder={ASSET_FIELDS.name.placeholder} disabled={renameBusy}/></label>
       {renameError&&<p className="importError">{renameError}</p>}
       <div className="dialogActions"><button type="button" disabled={renameBusy} onClick={()=>setRenaming(null)}>取消</button><button type="submit" className="primary" disabled={renameBusy}>{renameBusy?'正在保存…':'保存'}</button></div>

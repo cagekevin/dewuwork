@@ -19,10 +19,10 @@ export const studioApi = {
       method: 'POST',
       body: JSON.stringify({ library: fields.library, barcode: fields.barcode, name: fields.name, data, mime }),
     })),
-  renameAsset: async (id: string, fields: Pick<AssetFields, 'barcode' | 'name'>) =>
+  renameAsset: async (id: string, fields: AssetFields) =>
     normalizeAssetRecord(await api<Asset>('/assets/' + encodeURIComponent(id), {
       method: 'PATCH',
-      body: JSON.stringify({ barcode: fields.barcode, name: fields.name }),
+      body: JSON.stringify({ library: fields.library, barcode: fields.barcode, name: fields.name }),
     })),
   deleteAsset: (id: string) => api('/assets/' + encodeURIComponent(id), { method: 'DELETE' }),
   scanAssets: () => api('/assets/scan', { method: 'POST' }),

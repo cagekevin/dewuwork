@@ -37,7 +37,7 @@ function TextLayer({ layer, selected, onSelect }: { layer: Layer; selected: bool
   const node = useRef<Konva.Text | null>(null), tr = useRef<Konva.Transformer | null>(null)
   const patch = useEditor(s => s.patch)
   useEffect(() => { if (selected && node.current && tr.current) { tr.current.nodes([node.current]); tr.current.getLayer()?.batchDraw() } }, [selected])
-  return <><Text ref={node} x={layer.x} y={layer.y} width={layer.width || 640} text={layer.text || ''} fontSize={layer.fontSize || 40} fill={layer.color || '#222222'} rotation={layer.rotation} fontFamily="StudioSans, Arial, sans-serif" align="center" wrap="none" draggable
+  return <><Text ref={node} x={layer.x} y={layer.y} width={layer.width || 640} text={layer.text || ''} fontSize={layer.fontSize || 40} fill={layer.color || '#222222'} rotation={layer.rotation} fontFamily="StudioSans, Arial, sans-serif" align="center" wrap="char" draggable
     onClick={onSelect} onTap={onSelect} onDragEnd={e => patch(layer.id,{x:e.target.x(),y:e.target.y()})}
     onTransformEnd={() => {const n=node.current; if (!n) return; const fontSize=n.fontSize()*n.scaleX(); n.scaleX(1); n.scaleY(1); patch(layer.id,{x:n.x(),y:n.y(),rotation:n.rotation(),fontSize})}} />
     {selected && <Transformer ref={tr} borderStroke="#739747" anchorStroke="#739747" anchorFill="#fff" anchorSize={8} anchorCornerRadius={2} keepRatio flipEnabled={false} />}</>
