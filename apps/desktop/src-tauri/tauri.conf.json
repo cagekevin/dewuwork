@@ -36,6 +36,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "resources": {
+      "resources/host/dewu-server.exe": "host/dewu-server.exe"
+    },
     "android": {
       "debugApplicationIdSuffix": ".debug"
     }

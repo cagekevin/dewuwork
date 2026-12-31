@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { demoMode, setDemo, demoTemplate, saveDemoExport } from './demo'
 import type { StageHandle } from './Canvas'
-import { request, imageUrl } from './api'
+import { request, imageUrl, testHostConfig, isVersionConflict } from './api'
 import { useEditor } from './store'
-import { FIELD_GUIDES, clearDraft, createEmptyTemplate, createTextLayer, hasHostConfig, loadDraft, loadHostConfig, normalizeAssetFields, normalizeProjectFields, normalizeTemplate, revealField, saveDraft, saveHostConfig, templateOutputSize, validateProjectFields, validateTemplate } from './entities'
-import type { Asset, AssetFields, Draft, ExportRecord, FieldKey, Layer, Product, Template } from './entities'
+import { FIELD_GUIDES, TEMPLATE_SPEC, clearDraft, createEmptyTemplate, createTextLayer, hasHostConfig, loadDraft, loadHostConfig, moveLayerTo, normalizeAssetFields, normalizeHostConfig, normalizeProjectFields, normalizeTemplate, revealField, saveDraft, saveHostConfig, templateOutputSize, validateHostConfig, validateProjectFields, validateTemplate } from './entities'
+import type { Asset, AssetFields, Draft, ExportRecord, FieldKey, HostConfig, HostStatus, Layer, Product, Template } from './entities'
+import { hostDisable, hostEnable, hostStatus, hostSupported } from './host'
 import { studioApi } from './studioApi'
 
 const uid = () => crypto.randomUUID()
@@ -17,12 +18,15 @@ export function useStudio() {
   const [records,setRecords]=useState<ExportRecord[]>([]),[recordQuery,setRecordQuery]=useState('')
   const initialHost=loadHostConfig()
   const [dialog,setDialog]=useState<'settings'|'help'|'search'|'import'|null>(null),[address,setAddress]=useState(initialHost.url),[message,setMessage]=useState(''),[messageKind,setMessageKind]=useState<'info'|'error'>('info')
+  const [testing,setTesting]=useState(false),[connectionTest,setConnectionTest]=useState<{ok:boolean;message:string}|null>(null)
+  const [host,setHost]=useState<HostStatus|null>(null),[hostBusy,setHostBusy]=useState(false)
   const [busy,setBusy]=useState(false),[zoom,setZoom]=useState(1)
   const [left,setLeft]=useState(true),[right,setRight]=useState(true)
   const [tool,setTool]=useState<'select'|'hand'>('select')
   const [infoOpen,setInfoOpen]=useState(false)
   const [demo,setDemoState]=useState(false)
-  const initialized=useRef(false)
+  const [conflict,setConflict]=useState<{code:string}|null>(null)
+  const initialized=useRef(false),online=useRef(false),offlineNotified=useRef(false)
   const [credential,setCredential]=useState(initialHost.credential),[recovery,setRecovery]=useState<Draft|null>(()=>loadDraft())
   const [loadedCode,setLoadedCode]=useState('')
   const [productQuery,setProductQuery]=useState(''),[matches,setMatches]=useState<Product[]>([])
@@ -30,14 +34,47 @@ export function useStudio() {
   const notify=(m:string, kind:'info'|'error'='info')=>{setMessage(m);setMessageKind(kind);clearTimeout(timer.current);timer.current=setTimeout(()=>setMessage(''),kind==='error'?10000:3500)}
   const dismissMessage=()=>{clearTimeout(timer.current);setMessage('')}
   const refresh=async(showError=false)=>{
-    try{const a=await studioApi.listAssets();setAssets(a);setConnected(!demoMode)}
+    try{const a=await studioApi.listAssets();setAssets(a);setConnected(!demoMode)
+      if(demoMode){online.current=false;offlineNotified.current=false}
+      else{online.current=true;if(offlineNotified.current){offlineNotified.current=false;notify('已重新连接主机')}}
+    }
     catch(e){setConnected(false)
-      if(showError)notify('无法连接主机：'+errText(e),'error')
+      if(online.current){online.current=false;offlineNotified.current=true;notify('与主机断开连接，当前修改已自动保存在本机草稿；恢复连接后可继续保存。','error')}
+      else if(showError)notify('无法连接主机：'+errText(e),'error')
       if(!initialized.current && !hasHostConfig()){
         setDemo(true);setDemoState(true);setAssets(await studioApi.listAssets())
         if(!loadDraft()){update(demoTemplate,false);select('demo-front');setCode('DEMO-001');setLoadedCode('DEMO-001');setDetails('立体几何组合');setBarcode('6901234567800')}
       }
     } finally {initialized.current=true}
+  }
+  const refreshHost=async()=>{
+    if(!hostSupported())return
+    const status=await hostStatus()
+    if(!status)return
+    setHost(status)
+    if(status.enabled&&status.running&&!connected&&!demo)void refresh()
+  }
+  const toggleHost=async(enabled:boolean)=>{
+    if(hostBusy)return
+    setHostBusy(true);setConnectionTest(null)
+    try{
+      if(enabled){
+        const next=await hostEnable()
+        setHost(next)
+        applyConfig(saveHostConfig({url:next.localUrl,credential:next.token}),false)
+        notify('已开启主机模式，本机已连接共享主机')
+      }else{
+        const next=await hostDisable()
+        setHost(next)
+        online.current=false;offlineNotified.current=false
+        notify('已关闭主机模式，停止共享')
+        void refresh()
+      }
+    }catch(e){
+      notify(errText(e),'error')
+      const latest=await hostStatus()
+      if(latest)setHost(latest)
+    }finally{setHostBusy(false)}
   }
   useEffect(()=>{
     if(!connected || demo)return
@@ -49,16 +86,16 @@ export function useStudio() {
     return()=>{active=false}
   },[connected,demo])
   useEffect(()=>{if(dirty) saveDraft({code,barcode,details,version:code.trim()===loadedCode?version:0,template})},[dirty,code,barcode,details,version,loadedCode,template])
-  useEffect(()=>{void refresh();const t=setInterval(()=>void refresh(),30000);return()=>clearInterval(t)},[])
-  useEffect(()=>{const fn=(e:KeyboardEvent)=>{if(!dialog&&!recovery&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z' && !(e.target instanceof HTMLInputElement)){e.preventDefault();if(e.shiftKey)redo();else undo()}};window.addEventListener('keydown',fn);return()=>window.removeEventListener('keydown',fn)},[undo,redo,dialog,recovery])
+  useEffect(()=>{void refresh();void refreshHost();const t=setInterval(()=>void refresh(),30000);return()=>clearInterval(t)},[])
+  useEffect(()=>{const fn=(e:KeyboardEvent)=>{if(!dialog&&!recovery&&!conflict&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z' && !(e.target instanceof HTMLInputElement)){e.preventDefault();if(e.shiftKey)redo();else undo()}};window.addEventListener('keydown',fn);return()=>window.removeEventListener('keydown',fn)},[undo,redo,dialog,recovery,conflict])
   useEffect(()=>{
     const fn=(e:KeyboardEvent)=>{
-      if(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || dialog || recovery || e.metaKey || e.ctrlKey)return
+      if(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || dialog || recovery || conflict || e.metaKey || e.ctrlKey)return
       if(e.key.toLowerCase()==='v')setTool('select')
       if(e.key.toLowerCase()==='h')setTool('hand')
     }
     window.addEventListener('keydown',fn);return()=>window.removeEventListener('keydown',fn)
-  },[dialog,recovery])
+  },[dialog,recovery,conflict])
   const libraries=useMemo(()=>['全部品牌',...new Set(assets.filter(a=>!a.archived).map(a=>a.library))],[assets])
   const filtered=assets.filter(a=>!a.archived&&(library==='全部品牌'||a.library===library)&&[a.name,a.barcode].some(v=>v.toLowerCase().includes(query.toLowerCase())))
   const current=template.layers.find(l=>l.id===selected)
@@ -106,7 +143,8 @@ export function useStudio() {
   }
   const edit=(p:Partial<Layer>)=>{if(current){patch(current.id,p)}}
   const remove=()=>{if(current){modify({...template,layers:template.layers.filter(l=>l.id!==current.id)});select(null)}}
-  const reorder=(d:number)=>{const ls=[...template.layers],i=ls.findIndex(l=>l.id===selected),j=i+d;if(i<0||j<0||j>=ls.length)return;[ls[i],ls[j]]=[ls[j],ls[i]];modify({...template,layers:ls})}
+  const reorder=(d:number)=>{const i=template.layers.findIndex(l=>l.id===selected),j=i+d;if(i<0||j<0||j>=template.layers.length)return;const next=moveLayerTo(template.layers,selected!,template.layers[j].id,d>0?'above':'below');if(next!==template.layers)modify({...template,layers:next})}
+  const moveLayer=(id:string,targetId:string,placement:'above'|'below')=>{const next=moveLayerTo(template.layers,id,targetId,placement);if(next!==template.layers)modify({...template,layers:next})}
   const locateField=(key:FieldKey)=>{
     const guide=FIELD_GUIDES[key]
     if(guide.panel==='right-info'){setRight(true);setInfoOpen(true)}
@@ -151,9 +189,13 @@ export function useStudio() {
     const r=await studioApi.saveTemplate({...fields,version:fields.code===loadedCode?version:0,template:draftTemplate})
     setCode(fields.code);setVersion(r.version);setLoadedCode(fields.code);setDirty(false);clearDraft();return r.version
   }
+  const reportSaveError=(e:unknown)=>{
+    if(isVersionConflict(e))setConflict({code:normalizeProjectFields({code}).code})
+    else notify(errText(e),'error')
+  }
   const doSave=async()=>{
     if((connected||demo)&&isSavedState()){notify('没有需要保存的修改');return}
-    setBusy(true);try{const v=await save();notify('已保存 V'+v)}catch(e){notify(errText(e),'error')}finally{setBusy(false)}
+    setBusy(true);try{const v=await save();notify('已保存 V'+v)}catch(e){reportSaveError(e)}finally{setBusy(false)}
   }
   const exportFile=async()=>{setBusy(true);try{
     const v=await save()
@@ -161,7 +203,7 @@ export function useStudio() {
     const r=await studioApi.exportImage({code:fields.code,version:v,requestId:uid(),format:template.format,size:templateOutputSize(template)})
     const a=document.createElement('a');a.download=fields.code+'_'+fields.details+'.'+template.format
     const blob=await (await request(r.url.replace(/^\/api/,''))).blob();const url=URL.createObjectURL(blob);a.href=url;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);notify('已保存成品并下载')
-  }catch(e){notify(errText(e),'error')}finally{setBusy(false)}}
+  }catch(e){reportSaveError(e)}finally{setBusy(false)}}
   const scan=async()=>{try{await studioApi.scanAssets();await refresh();notify('素材已刷新')}catch(e){notify(errText(e),'error')}}
   const showExports=async(q=recordQuery)=>{setTab('exports');try{setRecords(await studioApi.listExports(q))}catch(e){notify(errText(e),'error')}}
   const thumbPath=(a:Asset)=>a.url.startsWith('/demo/')||a.url.startsWith('data:')?a.url:a.url+'/thumb'
@@ -171,20 +213,58 @@ export function useStudio() {
       const fields=normalizeProjectFields({code,barcode,details})
       const a=document.createElement('a');a.href=data;a.download=(fields.code||'DEMO')+'_'+(fields.details||'示例')+'.'+template.format;a.click()
       saveDemoExport({id:uid(),code:fields.code,barcode:fields.barcode,details:fields.details,version:v,format:template.format,size:templateOutputSize(template),url:data});void showExports();notify('示例成品已保存并下载')
-    }catch(e){notify(errText(e),'error')}
+    }catch(e){reportSaveError(e)}
+  }
+  const testConnection=async()=>{
+    setTesting(true);setConnectionTest(null)
+    try {
+      const config=normalizeHostConfig({url:address,credential})
+      const issue=validateHostConfig(config)[0]
+      if(issue)throw new Error(issue.message)
+      await testHostConfig(config)
+      setConnectionTest({ok:true,message:'连接成功，主机可用'})
+    } catch(e) { setConnectionTest({ok:false,message:errText(e)}) }
+    finally { setTesting(false) }
+  }
+  const applyConfig=(config:HostConfig,closeDialog=true)=>{
+    setAddress(config.url);setCredential(config.credential);setDemo(false);setDemoState(false);setConnected(false);initialized.current=true
+    online.current=false;offlineNotified.current=false
+    if(demo){update(createEmptyTemplate(),false);select(null);setCode('');setLoadedCode('');setBarcode('');setDetails('');setVersion(0);setDirty(false);clearDraft()}
+    void refresh(true);if(closeDialog)setDialog(null)
   }
   const connect=()=>{
-    try{const config=saveHostConfig({url:address,credential});setAddress(config.url);setCredential(config.credential);setDemo(false);setDemoState(false);setConnected(false);initialized.current=true
-      if(demo){update(createEmptyTemplate(),false);select(null);setCode('');setLoadedCode('');setBarcode('');setDetails('');setVersion(0);setDirty(false);clearDraft()}
-      void refresh(true);setDialog(null)
+    try{applyConfig(saveHostConfig({url:address,credential}))}
+    catch(e){notify(errText(e),'error')}
+  }
+  const loadLatestVersion=async()=>{
+    if(!conflict||busy)return
+    setBusy(true)
+    try{
+      const p=await studioApi.getProject(conflict.code)
+      if(!p)throw new Error('商品不存在')
+      const fields=normalizeProjectFields(p)
+      setCode(fields.code);setLoadedCode(fields.code);setBarcode(fields.barcode);setDetails(fields.details);setVersion(p.version)
+      update(normalizeTemplate(p.template||createEmptyTemplate()),false);select(null);setDirty(false);setTab('assets');setConflict(null)
+      notify('已加载最新版本 V'+p.version+'；原修改已存为本机草稿')
     }catch(e){notify(errText(e),'error')}
+    finally{setBusy(false)}
   }
   useEffect(() => {
     const shortcuts=(e:KeyboardEvent)=>{
-      if(dialog||recovery||busy)return
+      if(dialog||recovery||conflict||busy)return
       if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'){e.preventDefault();if(connected||demo)void doSave();return}
       if(e.target instanceof HTMLElement && (e.target.isContentEditable || !!e.target.closest('input,textarea,select')))return
-      if((e.key==='Delete'||e.key==='Backspace')&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&current){e.preventDefault();remove()}
+      if((e.key==='Delete'||e.key==='Backspace')&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&current){e.preventDefault();remove();return}
+      if(current&&!e.metaKey&&!e.ctrlKey&&!e.altKey){
+        const step=e.shiftKey?10:1
+        const dx=e.key==='ArrowLeft'?-step:e.key==='ArrowRight'?step:0
+        const dy=e.key==='ArrowUp'?-step:e.key==='ArrowDown'?step:0
+        if(!dx&&!dy)return
+        e.preventDefault()
+        const limit=TEMPLATE_SPEC.maxCoordinate
+        const x=Math.max(-limit,Math.min(limit,current.x+dx)),y=Math.max(-limit,Math.min(limit,current.y+dy))
+        if(x!==current.x||y!==current.y)patch(current.id,{x,y})
+      }
     }
     window.addEventListener('keydown',shortcuts)
     return()=>window.removeEventListener('keydown',shortcuts)
@@ -196,10 +276,11 @@ export function useStudio() {
     setBarcode, details, setDetails, version, setVersion, records, recordQuery, setRecordQuery,
     dialog, setDialog, address, setAddress, message, messageKind, dismissMessage, busy, dirty, zoom, setZoom,
     left, setLeft, right, setRight, tool, setTool, infoOpen, setInfoOpen, demo,
-    credential, setCredential, recovery, setRecovery, setLoadedCode, productQuery,
+    credential, setCredential, recovery, setRecovery, setLoadedCode, productQuery, testing, connectionTest, setConnectionTest, testConnection,
+    host, hostBusy, toggleHost, refreshHost,
     setProductQuery, matches, stage, libraries, filtered, current, modify, add,
-    addText, mode, edit, remove, reorder, load, findProducts, restoreVersion, doSave,
+    addText, mode, edit, remove, reorder, moveLayer, load, findProducts, restoreVersion, doSave,
     exportFile, scan, showExports, thumbPath, exportDemo, connect, setDirty, update, imported,
-    renameAsset, deleteAsset, renameProject, notify, canSave,
+    renameAsset, deleteAsset, renameProject, notify, canSave, conflict, setConflict, loadLatestVersion,
   }
 }

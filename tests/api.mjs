@@ -46,6 +46,17 @@ try {
   assert.equal(movedImport.library,'唯品素材库')
   await access(join(root,'assets','唯品素材库','000124_导入产品改名.webp'))
   await assert.rejects(access(join(root,'assets','导入测试','000124_导入产品改名.webp')))
+  const [noBarcodeStatus,noBarcode]=await call('/assets/import','POST',{...upload,barcode:'',name:'无条码产品'})
+  assert.equal(noBarcodeStatus,200)
+  assert.equal(noBarcode.barcode,'')
+  await access(join(root,'assets','导入测试','_无条码产品.webp'))
+  assert.equal((await call('/assets/scan','POST'))[0],200)
+  assert((await call('/assets'))[1].some(a=>a.id===noBarcode.id&&a.barcode===''&&a.name==='无条码产品'))
+  const [renamedNoBarcodeStatus,renamedNoBarcode]=await call('/assets/'+noBarcode.id,'PATCH',{barcode:'',name:'无条码产品改名'})
+  assert.equal(renamedNoBarcodeStatus,200)
+  assert.equal(renamedNoBarcode.barcode,'')
+  await access(join(root,'assets','导入测试','_无条码产品改名.webp'))
+  await assert.rejects(access(join(root,'assets','导入测试','_无条码产品.webp')))
 
   const template={mode:'text',format:'png',size:400,layers:[
     {id:'main',assetId:assets[0].id,role:'main',x:80,y:80,width:580,height:580,rotation:0},

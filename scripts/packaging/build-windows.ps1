@@ -5,8 +5,8 @@
 
 .DESCRIPTION
   依次完成：环境检查（缺少 Node.js / pnpm / Rust / MSVC 生成工具时自动安装）、
-  安装依赖、构建桌面端 NSIS 安装包、构建主机服务 dewu-server.exe、
-  汇总产物到 packing\Windows。成功后同一目录下即为可分发的一键安装包。
+  安装依赖、构建主机服务 dewu-server.exe 并放入桌面端资源目录、构建桌面端 NSIS 安装包、
+  汇总产物到 packing\Windows。成功后同一目录下即为可分发的一键安装包，安装包内含主机服务。
 
 .PARAMETER NoToolInstall
   只检查环境，不自动安装缺失的工具链（CI 或已手工配好环境的机器使用）。
@@ -293,13 +293,17 @@ $pipeline = {
     Write-Step '2/5 安装前端依赖（pnpm install --frozen-lockfile）'
     Invoke-Checked -FilePath $pnpm -Arguments @('install', '--frozen-lockfile')
 
-    Write-Step '3/5 构建桌面端并生成 NSIS 安装包'
-    Invoke-Checked -FilePath $pnpm -Arguments @('--dir', 'apps/desktop', 'exec', 'tauri', 'build', '--bundles', 'nsis')
-
-    Write-Step '4/5 构建主机服务 dewu-server.exe'
+    Write-Step '3/5 构建主机服务 dewu-server.exe 并放入桌面端资源目录'
     $cargo = Find-Tool @('cargo.exe', 'cargo')
     if (-not $cargo) { throw '未找到 cargo。' }
     Invoke-Checked -FilePath $cargo -Arguments @('build', '--locked', '--release', '-p', 'dewu-server')
+    $HostResourceDir = Join-Path $Root 'apps\desktop\src-tauri\resources\host'
+    New-Item -ItemType Directory -Force -Path $HostResourceDir | Out-Null
+    Copy-Item (Join-Path $Root 'target\release\dewu-server.exe') $HostResourceDir -Force
+    if (-not (Test-Path (Join-Path $HostResourceDir 'dewu-server.exe'))) { throw '未找到目标主机服务程序 dewu-server.exe。' }
+
+    Write-Step '4/5 构建桌面端并生成 NSIS 安装包（内含主机服务）'
+    Invoke-Checked -FilePath $pnpm -Arguments @('--dir', 'apps/desktop', 'exec', 'tauri', 'build', '--bundles', 'nsis')
 
     Write-Step '5/5 汇总 Windows 产物到 packing\Windows'
     & (Join-Path $PSScriptRoot 'package-windows.ps1')
@@ -310,19 +314,15 @@ try {
     & $pipeline
 
     $setup = Get-Artifact '*-setup.exe'
-    $zip = Get-Artifact '得物工作台-主机服务-Windows-x64.zip'
     if (-not $setup -or $setup.Length -le 0) { throw '未找到桌面端安装程序（*-setup.exe）。' }
-    if (-not $zip -or $zip.Length -le 0) { throw '未找到主机服务压缩包。' }
 
     Write-Host ''
     Write-Host '========== 打包完成 ==========' -ForegroundColor Green
-    foreach ($file in @($setup, $zip)) {
-        $mb = [Math]::Round($file.Length / 1MB, 2)
-        Write-Host ("  {0}  ({1} MB)" -f $file.Name, $mb)
-        Write-Host ("    {0}" -f $file.FullName) -ForegroundColor DarkGray
-    }
+    $mb = [Math]::Round($setup.Length / 1MB, 2)
+    Write-Host ("  {0}  ({1} MB)" -f $setup.Name, $mb)
+    Write-Host ("    {0}" -f $setup.FullName) -ForegroundColor DarkGray
     Write-Host ''
-    Write-Host '分发 packing\Windows 整个文件夹即可：接收方运行「一键安装.cmd」安装桌面端，主机运行主机服务 ZIP 中的 start-host.cmd。' -ForegroundColor Green
+    Write-Host '分发 packing\Windows 整个文件夹即可：所有电脑运行「一键安装.cmd」安装同一个桌面端；主机在连接设置里打开「主机模式」开关即可共享。' -ForegroundColor Green
     Write-Host "构建日志：$LogFile" -ForegroundColor DarkGray
 } catch {
     $exitCode = 1

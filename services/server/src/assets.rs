@@ -68,10 +68,11 @@ fn collect_assets(
                 continue;
             }
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            // 文件名约定：条码_素材名称.ext；条码选填，没有条码时以下划线开头，例如 _素材名称.ext。
             let Some((barcode, name)) = stem.split_once('_') else {
                 continue;
             };
-            if barcode.is_empty() || name.is_empty() {
+            if name.is_empty() {
                 continue;
             }
             let meta = file.metadata()?;

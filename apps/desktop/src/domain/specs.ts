@@ -1,7 +1,7 @@
 // 领域字段、默认值和长度限制的唯一规范。
 export const ASSET_FIELDS = {
   library: { key: 'library', label: '品牌素材库', placeholder: '输入品牌或素材库名称', required: true, maxBytes: 100 },
-  barcode: { key: 'barcode', label: '条码', placeholder: '输入条码', required: true, maxBytes: 100 },
+  barcode: { key: 'barcode', label: '条码', placeholder: '输入条码（选填）', required: false, maxBytes: 100 },
   name: { key: 'name', label: '名称', placeholder: '输入素材名称', required: true, maxBytes: 100 },
 } as const
 

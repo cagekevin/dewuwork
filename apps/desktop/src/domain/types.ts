@@ -7,6 +7,17 @@ export type ExportRecord = { id: string; code: string; barcode: string; details:
 export type VersionSnapshot = { code: string; version: number; template: Template }
 export type ExportRequest = { code: string; version: number; requestId: string; format: 'jpg'|'png'; size: number }
 export type HostConfig = { url: string; credential: string }
+export type HostStatus = {
+  supported: boolean
+  enabled: boolean
+  running: boolean
+  port: number
+  token: string
+  localUrl: string
+  lanUrls: string[]
+  logPath: string
+  error: string | null
+}
 
 export type AssetFields = { library: string; barcode: string; name: string }
 export type ProjectFields = { code: string; barcode: string; details: string }

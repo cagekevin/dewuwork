@@ -70,11 +70,13 @@ pub(crate) fn normalize_asset_fields(
     if !valid_part(&library) {
         return Err(bad(&format!("品牌素材库无效：不能为空、超过 {ASSET_PART_MAX_BYTES} 字节或包含 / \\ : * ? \" < > | 等字符")));
     }
-    if barcode.contains('_') {
-        return Err(bad("条码不能包含下划线"));
-    }
-    if !valid_part(&barcode) {
-        return Err(bad(&format!("条码无效：不能为空、超过 {ASSET_PART_MAX_BYTES} 字节或包含 / \\ : * ? \" < > | 等字符")));
+    if !barcode.is_empty() {
+        if barcode.contains('_') {
+            return Err(bad("条码不能包含下划线"));
+        }
+        if !valid_part(&barcode) {
+            return Err(bad(&format!("条码无效：超过 {ASSET_PART_MAX_BYTES} 字节或包含 / \\ : * ? \" < > | 等字符")));
+        }
     }
     if !valid_part(&name) {
         return Err(bad(&format!("名称无效：不能为空、超过 {ASSET_PART_MAX_BYTES} 字节或包含 / \\ : * ? \" < > | 等字符")));

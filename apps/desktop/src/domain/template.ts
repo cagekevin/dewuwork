@@ -5,6 +5,20 @@ import { cleanText, finiteOr } from './shared.ts'
 export const isLayerRole = (value: unknown): value is Layer['role'] =>
   value === 'main' || value === 'gift' || value === 'text'
 
+/** 调整图层顺序：把 id 移到 targetId 的上方（above，数组中更靠后/显示在上层）或下方（below）；位置不变或无效时返回原数组。 */
+export function moveLayerTo(layers: Layer[], id: string, targetId: string, placement: 'above' | 'below'): Layer[] {
+  if (id === targetId) return layers
+  const from = layers.findIndex(l => l.id === id)
+  if (from < 0 || !layers.some(l => l.id === targetId)) return layers
+  const next = [...layers]
+  const [moved] = next.splice(from, 1)
+  const anchor = next.findIndex(l => l.id === targetId)
+  const insertAt = anchor + (placement === 'above' ? 1 : 0)
+  if (insertAt === from) return layers
+  next.splice(insertAt, 0, moved)
+  return next
+}
+
 export function createEmptyTemplate(): Template {
   return {
     layers: [],

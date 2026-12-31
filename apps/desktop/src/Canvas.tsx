@@ -3,7 +3,7 @@ import { Stage, Layer as KLayer, Image as KImage, Text, Transformer, Rect } from
 import type Konva from 'konva'
 import { useImageUrl } from './api'
 import { useEditor } from './store'
-import { templateOutputSize } from './entities'
+import { templateOutputSize, TEMPLATE_SPEC } from './entities'
 import type { Asset, Layer } from './entities'
 
 export type StageHandle = { exportImage: () => string }
@@ -33,19 +33,55 @@ function Picture({ layer, asset, selected, onSelect }: { layer: Layer; asset?: A
     {selected && <Transformer ref={tr} borderStroke="#739747" anchorStroke="#739747" anchorFill="#fff" anchorSize={8} anchorCornerRadius={2} keepRatio flipEnabled={false} boundBoxFunc={(old, next) => next.width < 10 || next.height < 10 ? old : next} />}
   </>
 }
-function TextLayer({ layer, selected, onSelect }: { layer: Layer; selected: boolean; onSelect: () => void }) {
+function TextLayer({ layer, selected, editing, onSelect, onStartEdit }: { layer: Layer; selected: boolean; editing: boolean; onSelect: () => void; onStartEdit: () => void }) {
   const node = useRef<Konva.Text | null>(null), tr = useRef<Konva.Transformer | null>(null)
   const patch = useEditor(s => s.patch)
-  useEffect(() => { if (selected && node.current && tr.current) { tr.current.nodes([node.current]); tr.current.getLayer()?.batchDraw() } }, [selected])
-  return <><Text ref={node} x={layer.x} y={layer.y} width={layer.width || 640} text={layer.text || ''} fontSize={layer.fontSize || 40} fill={layer.color || '#222222'} rotation={layer.rotation} fontFamily="StudioSans, Arial, sans-serif" align="center" wrap="char" draggable
-    onClick={onSelect} onTap={onSelect} onDragEnd={e => patch(layer.id,{x:e.target.x(),y:e.target.y()})}
+  useEffect(() => { if (selected && !editing && node.current && tr.current) { tr.current.nodes([node.current]); tr.current.getLayer()?.batchDraw() } }, [selected, editing])
+  return <><Text ref={node} visible={!editing} x={layer.x} y={layer.y} width={layer.width || 640} text={layer.text || ''} fontSize={layer.fontSize || 40} fill={layer.color || '#222222'} rotation={layer.rotation} fontFamily="StudioSans, Arial, sans-serif" align="center" wrap="char" draggable
+    onClick={onSelect} onTap={onSelect} onDblClick={onStartEdit} onDblTap={onStartEdit} onDragEnd={e => patch(layer.id,{x:e.target.x(),y:e.target.y()})}
     onTransformEnd={() => {const n=node.current; if (!n) return; const fontSize=n.fontSize()*n.scaleX(); n.scaleX(1); n.scaleY(1); patch(layer.id,{x:n.x(),y:n.y(),rotation:n.rotation(),fontSize})}} />
-    {selected && <Transformer ref={tr} borderStroke="#739747" anchorStroke="#739747" anchorFill="#fff" anchorSize={8} anchorCornerRadius={2} keepRatio flipEnabled={false} />}</>
+    {selected && !editing && <Transformer ref={tr} borderStroke="#739747" anchorStroke="#739747" anchorFill="#fff" anchorSize={8} anchorCornerRadius={2} keepRatio flipEnabled={false} />}</>
+}
+function TextLayerEditor({ layer, scale, value, onChange, onCommit, onCancel }: {
+  layer: Layer; scale: number; value: string
+  onChange: (value: string) => void; onCommit: () => void; onCancel: () => void
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => { input.current?.focus(); input.current?.select() }, [])
+  const fontSize = (layer.fontSize || 40) * scale
+  return <input ref={input} className="textLayerEditor" aria-label="编辑文字" value={value} maxLength={TEMPLATE_SPEC.textMaxChars} spellCheck={false}
+    style={{
+      left: layer.x * scale, top: layer.y * scale, width: (layer.width || 640) * scale,
+      height: Math.max(18, fontSize * 1.2), fontSize, lineHeight: 1.2,
+      color: layer.color || '#222222',
+      transform: `rotate(${layer.rotation || 0}deg)`, transformOrigin: '0 0',
+    }}
+    onChange={e => onChange(e.target.value)}
+    onBlur={onCommit}
+    onKeyDown={e => {
+      e.stopPropagation()
+      if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() }
+      else if (e.key === 'Escape') { e.preventDefault(); onCancel() }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault(); e.stopPropagation(); onCommit()
+        setTimeout(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true })))
+      }
+    }} />
 }
 export function Canvas({ assets, handle, zoom, tool }: { assets: Asset[]; handle: React.RefObject<StageHandle | null>; zoom: number; tool:'select'|'hand' }) {
-  const { template, selected, select } = useEditor()
+  const { template, selected, select, patch } = useEditor()
   const container = useRef<HTMLDivElement>(null), stage = useRef<Konva.Stage>(null)
   const [fit, setFit] = useState(0.6)
+  const [editing, setEditing] = useState<{ id: string; draft: string } | null>(null)
+  const activeEditing = editing && template.layers.some(l => l.id === editing.id && l.role === 'text') ? editing : null
+  const editingLayer = activeEditing ? template.layers.find(l => l.id === activeEditing.id) : undefined
+  if (editing && !activeEditing) setEditing(null)
+  const finishEdit = (save: boolean) => {
+    if (!editing) return
+    const layer = template.layers.find(l => l.id === editing.id)
+    if (save && layer && (layer.text || '') !== editing.draft) patch(editing.id, { text: editing.draft })
+    setEditing(null)
+  }
   const outputSize = templateOutputSize(template)
   const pan=useRef<{x:number;y:number;left:number;top:number}|null>(null)
   useEffect(() => {
@@ -77,9 +113,14 @@ export function Canvas({ assets, handle, zoom, tool }: { assets: Asset[]; handle
     <Stage ref={stage} width={800*scale} height={800*scale} scaleX={scale} scaleY={scale} onMouseDown={e => {if (e.target===e.target.getStage()) select(null)}}>
       <KLayer><Rect id="background" width={800} height={800} fill="white" visible={template.format==='jpg'} listening={false} />
       {template.layers.map(l => l.role==='text'
-        ? <TextLayer key={l.id} layer={l} selected={selected===l.id} onSelect={() => select(l.id)} />
+        ? <TextLayer key={l.id} layer={l} selected={selected===l.id} editing={activeEditing?.id===l.id} onSelect={() => select(l.id)}
+            onStartEdit={() => { select(l.id); setEditing({ id: l.id, draft: l.text || '' }) }} />
         : <Picture key={l.id} layer={l} asset={assets.find(a=>a.id===l.assetId)} selected={selected===l.id} onSelect={() => select(l.id)} />)}
       </KLayer>
     </Stage>
-  </div></div></div>
+  </div>
+  {activeEditing && editingLayer && <TextLayerEditor key={activeEditing.id} layer={editingLayer} scale={scale} value={activeEditing.draft}
+    onChange={v => setEditing(e => e ? { ...e, draft: v } : e)}
+    onCommit={() => finishEdit(true)} onCancel={() => finishEdit(false)} />}
+  </div></div>
 }

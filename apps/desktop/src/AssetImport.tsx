@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Clipboard, FolderOpen, FolderPlus, Upload, X } from 'lucide-react'
 import { ASSET_FIELDS, normalizeAssetFields, validateAssetFields } from './entities'
+import { ComboBox } from './Dropdown'
 import type { Asset } from './entities'
 import { studioApi } from './studioApi'
 
@@ -24,6 +25,8 @@ export function AssetImport({ open, canOpen, onOpen, onClose, onImported, defaul
   const [library,setLibrary] = useState('')
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
+  const [itemErrors,setItemErrors] = useState<Record<string,string>>({})
+  const rows = useRef(new Map<string,HTMLDivElement>())
   useEffect(() => { if (open) setLibrary(v=>v||defaultLibrary) }, [open, defaultLibrary])
   const input = useRef<HTMLInputElement>(null)
   const folder = useRef<HTMLInputElement>(null)
@@ -64,13 +67,17 @@ export function AssetImport({ open, canOpen, onOpen, onClose, onImported, defaul
   useEffect(() => () => { urls.current.forEach(url=>URL.revokeObjectURL(url)) }, [])
   const clear = () => {
     urls.current.forEach(url=>URL.revokeObjectURL(url)); urls.current.clear()
-    setItems([]);setError('');setLibrary('');onClose()
+    setItems([]);setError('');setItemErrors({});setLibrary('');onClose()
   }
   const remove = (item: Pending) => {
     URL.revokeObjectURL(item.preview);urls.current.delete(item.preview)
     setItems(old=>old.filter(i=>i.id!==item.id))
+    setItemErrors(old=>{if(!(item.id in old))return old;const next={...old};delete next[item.id];return next})
   }
-  const change = (id: string, patch: Partial<Pending>) => setItems(old=>old.map(i=>i.id===id?{...i,...patch}:i))
+  const change = (id: string, patch: Partial<Pending>) => {
+    setItems(old=>old.map(i=>i.id===id?{...i,...patch}:i))
+    setItemErrors(old=>{if(!(id in old))return old;const next={...old};delete next[id];return next})
+  }
   const pasteButton = async () => {
     try {
       const clipboard = await navigator.clipboard.read()
@@ -86,9 +93,25 @@ export function AssetImport({ open, canOpen, onOpen, onClose, onImported, defaul
   const submit = async () => {
     if (!items.length) { setError('请选择图片');return }
     const normalizedLibrary = normalizeAssetFields({ library }).library
-    const prepared = items.map(item => ({ item, fields: normalizeAssetFields({ library: normalizedLibrary, barcode: item.barcode, name: item.name }) }))
-    const issue = prepared.flatMap(p => validateAssetFields(p.fields))[0]
-    if (issue) { setError(issue.message);return }
+    // 素材库是整批共用的字段，出错时只提示在素材库输入框下方，不逐行标红
+    const libraryIssue = validateAssetFields({ library: normalizedLibrary, barcode: '', name: '素材' }).find(i => i.field === 'library')
+    if (libraryIssue) { setItemErrors({}); setError(libraryIssue.message); return }
+    const prepared = items.map((item, index) => ({ item, index, fields: normalizeAssetFields({ library: normalizedLibrary, barcode: item.barcode, name: item.name }) }))
+    const errors: Record<string, string> = {}
+    const invalid = prepared.filter(p => {
+      const issue = validateAssetFields(p.fields)[0]
+      if (!issue) return false
+      errors[p.item.id] = issue.message
+      return true
+    })
+    const first = invalid[0]
+    if (first) {
+      setItemErrors(errors)
+      setError(invalid.length===1?`第 ${first.index+1} 张有误，请按标红提示修改`:`共 ${invalid.length} 张有误，已定位到第 ${first.index+1} 张，请按标红提示修改`)
+      rows.current.get(first.item.id)?.scrollIntoView({ block: 'nearest' })
+      return
+    }
+    setItemErrors({})
     setBusy(true);setError('')
     const done: Asset[] = []
     try {
@@ -110,7 +133,7 @@ export function AssetImport({ open, canOpen, onOpen, onClose, onImported, defaul
   const hasItems = items.length > 0
   return <div className="overlay"><section className={'dialog importDialog'+(hasItems?' hasItems':'')} role="dialog" aria-modal="true" aria-label="导入素材">
     <div className="between"><h2>导入素材</h2><button disabled={busy} onClick={clear} title="关闭"><X size={17}/></button></div>
-    <p>{hasItems ? `已读取 ${items.length} 张图片，确认条码、名称和素材库后保存。可继续拖入或粘贴图片追加。` : '选择图片、粘贴或拖入文件。素材将保存到主机素材库，之后可手动添加到画布。'}</p>
+    <p>{hasItems ? `已读取 ${items.length} 张图片，确认条码（选填）、名称和素材库后保存。可继续拖入或粘贴图片追加。` : '选择图片、粘贴或拖入文件。素材将保存到主机素材库，之后可手动添加到画布。'}</p>
     {!hasItems&&<>
       <div className="importActions">
         <button onClick={()=>input.current?.click()} disabled={busy}><FolderOpen size={16}/>选择图片</button>
@@ -121,13 +144,14 @@ export function AssetImport({ open, canOpen, onOpen, onClose, onImported, defaul
     </>}
     <input ref={el=>{folder.current=el;if(el)el.setAttribute('webkitdirectory','')}} type="file" multiple hidden onChange={e=>{append(Array.from(e.target.files||[]));e.target.value=''}}/>
     <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={e=>{append(Array.from(e.target.files||[]));e.target.value=''}}/>
-    <label>{ASSET_FIELDS.library.label}<input value={library} onChange={e=>setLibrary(e.target.value)} placeholder="选择或输入品牌素材库" list="import-library-options" disabled={busy} autoFocus={!defaultLibrary}/></label>
-    <datalist id="import-library-options">{libraries.map(name=><option key={name} value={name}/>)}</datalist>
-    <div className="importItems">{items.map(item=><div className="importItem" key={item.id}>
+    <label>{ASSET_FIELDS.library.label}<ComboBox value={library} onChange={setLibrary} options={libraries} placeholder="选择或输入品牌素材库" ariaLabel={ASSET_FIELDS.library.label} disabled={busy} autoFocus={!defaultLibrary}/></label>
+    <div className="importItems">{items.map(item=><div className={'importItem'+(itemErrors[item.id]?' hasError':'')} key={item.id}
+      ref={el=>{if(el)rows.current.set(item.id,el);else rows.current.delete(item.id)}}>
       <img src={item.preview} alt="图片预览"/>
-      <label>{ASSET_FIELDS.barcode.label}<input value={item.barcode} onChange={e=>change(item.id,{barcode:e.target.value})} placeholder={ASSET_FIELDS.barcode.placeholder} disabled={busy}/></label>
-      <label>{ASSET_FIELDS.name.label}<input value={item.name} onChange={e=>change(item.id,{name:e.target.value})} placeholder={ASSET_FIELDS.name.placeholder} disabled={busy}/></label>
+      <label>{ASSET_FIELDS.barcode.label}<input value={item.barcode} onChange={e=>change(item.id,{barcode:e.target.value})} placeholder={ASSET_FIELDS.barcode.placeholder} disabled={busy} aria-invalid={!!itemErrors[item.id]}/></label>
+      <label>{ASSET_FIELDS.name.label}<input value={item.name} onChange={e=>change(item.id,{name:e.target.value})} placeholder={ASSET_FIELDS.name.placeholder} disabled={busy} aria-invalid={!!itemErrors[item.id]}/></label>
       <button title="移除" disabled={busy} onClick={()=>remove(item)}><X size={15}/></button>
+      {itemErrors[item.id]&&<p className="importRowError">{itemErrors[item.id]}</p>}
     </div>)}</div>
     {error&&<p className="importError">{error}</p>}
     <button className="primary" disabled={busy||!items.length} onClick={()=>void submit()}>{busy?'正在导入…':'保存到素材库'}</button>

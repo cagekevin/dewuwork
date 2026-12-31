@@ -38,9 +38,10 @@ export function validateAssetFields(fields: AssetFields): FieldIssue[] {
     issues.push({ field: key, message: `${label}无效${extra}：不能包含 / \\ : * ? " < > | 等字符，不能以空格或点结尾，且不超过 ${ASSET_FIELDS[key].maxBytes} 字节` })
   if (!fields.library) issues.push({ field: 'library', message: '请填写品牌素材库' })
   else if (!validFilePart(fields.library)) invalid('library', '品牌素材库')
-  if (!fields.barcode) issues.push({ field: 'barcode', message: '请填写条码' })
-  else if (fields.barcode.includes('_')) issues.push({ field: 'barcode', message: '条码不能包含下划线' })
-  else if (!validFilePart(fields.barcode)) invalid('barcode', '条码')
+  if (fields.barcode) {
+    if (fields.barcode.includes('_')) issues.push({ field: 'barcode', message: '条码不能包含下划线' })
+    else if (!validFilePart(fields.barcode)) invalid('barcode', '条码')
+  }
   if (!fields.name) issues.push({ field: 'name', message: '请填写素材名称' })
   else if (!validFilePart(fields.name)) invalid('name', '名称')
   if (!issues.length && byteLength(`${fields.barcode}_${fields.name}`) > ASSET_FILENAME_MAX_BYTES) {

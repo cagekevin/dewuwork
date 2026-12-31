@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { useEditor } from '../apps/desktop/src/store.ts'
-import { createEmptyTemplate, createTextLayer, normalizeExportRequest, normalizeHostConfig, normalizeTemplate, normalizeVersionSnapshot, templateOutputSize, validateExportRequest, validateHostConfig, validateTemplate, validExportSize } from '../apps/desktop/src/entities.ts'
+import { createEmptyTemplate, createTextLayer, moveLayerTo, normalizeExportRequest, normalizeHostConfig, normalizeTemplate, normalizeVersionSnapshot, templateOutputSize, validateExportRequest, validateHostConfig, validateTemplate, validExportSize } from '../apps/desktop/src/entities.ts'
 
 const layer = { id: 'main', assetId: 'demo-0', role: 'main', x: 10, y: 20, width: 100, height: 100, rotation: 0 }
 const initial = { ...createEmptyTemplate(), layers: [layer] }
@@ -39,4 +39,19 @@ assert.ok(validateExportRequest(normalizeExportRequest({ code: 'SKU-1', version:
 assert.equal(normalizeHostConfig({ url: 'http://127.0.0.1:8787/', credential: 'token' }).url, 'http://127.0.0.1:8787')
 assert.ok(validateHostConfig({ url: 'ftp://127.0.0.1:8787' }).length > 0)
 assert.equal(normalizeVersionSnapshot({ code: 'SKU-1', version: 2, template: normalized }).version, 2)
-console.log('通过画布修改、草稿标记、撤销重做、模板校验和输出尺寸测试')
+
+// 图层顺序：数组顺序即叠放顺序（末尾在最上层）
+const order = ['a', 'b', 'c']
+const ordered = order.map(id => ({ ...layer, id }))
+const ids = layers => layers.map(l => l.id)
+assert.deepEqual(ids(moveLayerTo(ordered, 'a', 'b', 'above')), ['b', 'a', 'c'])
+assert.deepEqual(ids(moveLayerTo(ordered, 'a', 'c', 'above')), ['b', 'c', 'a'])
+assert.deepEqual(ids(moveLayerTo(ordered, 'c', 'a', 'below')), ['c', 'a', 'b'])
+assert.deepEqual(ids(moveLayerTo(ordered, 'c', 'a', 'above')), ['a', 'c', 'b'])
+// 已在目标位置时返回原数组，不产生无意义修改
+assert.equal(moveLayerTo(ordered, 'a', 'b', 'below'), ordered)
+assert.equal(moveLayerTo(ordered, 'c', 'b', 'above'), ordered)
+assert.equal(moveLayerTo(ordered, 'a', 'a', 'above'), ordered)
+assert.equal(moveLayerTo(ordered, 'a', 'missing', 'above'), ordered)
+assert.equal(moveLayerTo(ordered, 'missing', 'a', 'above'), ordered)
+console.log('通过画布修改、草稿标记、撤销重做、图层顺序、模板校验和输出尺寸测试')

@@ -9,6 +9,7 @@ import {
   normalizeVersionResponse,
   normalizeVersionSnapshot,
   templateOutputSize,
+  validateAssetFields,
 } from '../apps/desktop/src/entities.ts'
 
 const mainLayer = { id: 'main', assetId: 'demo-0', role: 'main', x: 10, y: 20, width: 100, height: 100, rotation: 0 }
@@ -49,6 +50,11 @@ assert.equal(project.template?.jpgSize, 800)
 
 const asset = normalizeAssetRecord({ id: 'a-1', library: ' 品牌库 ', barcode: ' 690 ', name: ' 主图 ', url: '/api/files/a-1', archived: false })
 assert.deepEqual({ library: asset.library, barcode: asset.barcode, name: asset.name }, { library: '品牌库', barcode: '690', name: '主图' })
+
+// 素材条码选填：留空通过校验，填写时仍按文件命名规则校验。
+assert.deepEqual(validateAssetFields({ library: '品牌库', barcode: '', name: '无条码素材' }), [])
+assert.equal(validateAssetFields({ library: '品牌库', barcode: 'bad_id', name: '素材' })[0]?.field, 'barcode')
+assert.equal(validateAssetFields({ library: '品牌库', barcode: '690', name: '' })[0]?.field, 'name')
 
 const record = normalizeExportRecord({ id: 'e-1', code: ' SKU-001 ', barcode: ' 690 ', details: ' 测试商品 ', version: 2, format: 'jpg', size: 800, url: '/api/exports/e-1' })
 assert.equal(record.code, 'SKU-001')
