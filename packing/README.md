@@ -9,7 +9,7 @@
 
 将对应系统的安装包放到脚本旁。macOS 双击 `一键安装.command`，Windows 双击 `一键安装.cmd`。缺包时脚本可在源码目录内调用现有构建工具生成安装包。详细步骤见 [用户使用说明](../docs/用户使用说明.md)。
 
-安装包不提交 Git。Windows 工作流产物可从 Actions 下载，macOS 可本地构建。
+安装包不提交 Git。Windows 和 macOS 安装包都在本地构建，不使用 GitHub Actions 等云端打包。
 
 ## 一键出 Windows 包
 
@@ -40,7 +40,7 @@ pnpm --dir apps/desktop exec tauri build --bundles nsis
 ./scripts/packaging/package-windows.ps1
 ```
 
-也可将项目放入 GitHub 仓库后，在 Actions 中手动运行「Windows 安装包」工作流（内部调用同一份 `build-windows.ps1 -NoToolInstall`）。工作流产物名为 `dewu-windows-x64`，下载并解压后即可获得安装程序。
+只需在需要出包的 Windows 电脑上跑上面的脚本即可，不需要 GitHub Actions 或其他云端构建。
 
 ## 重新打包 macOS
 
